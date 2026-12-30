@@ -12,7 +12,8 @@ BJ = ZoneInfo('Asia/Shanghai')
 NY = ZoneInfo('America/New_York')
 
 def get(url, referer, timeout=20):
-    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Referer': referer})
+    # Connection: close 避免长连接被对端挂起后重试仍走同一条死连接
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Referer': referer, 'Connection': 'close'})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode('utf-8'))
 
@@ -28,26 +29,30 @@ def tencent():
         return {r[0]: float(r[2]) for r in s.get('day') or s['qfqday']}
 
 def csindex_years(years, code='H30269'):
-    """顺序分年拉取中证指数收盘（并发会被官网限流），带重试与间隔。"""
+    """顺序分年拉取中证指数收盘（并发会被官网限流），带重试与间隔；限流返回空 data 也视为失败重试。"""
     out = {}
     for y in years:
         ok = False
-        for attempt in range(3):
+        for attempt in range(4):
             try:
                 j = get(f'https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode={code}'
                         f'&startDate={y}0101&endDate={y}1231', 'https://www.csindex.com.cn/', timeout=25)
-                for x in j.get('data') or []:
+                arr = j.get('data') or []
+                if not arr:
+                    raise ValueError('返回空 data（可能限流）')
+                for x in arr:
                     d = x['tradeDate'].replace('-', '')
-                    if x.get('close'):
+                    # 官网年度接口常把上一年 12/31 收盘挂成 YYYY0101 合成行，剔除
+                    if x.get('close') and not d.endswith('0101'):
                         out[f'{d[:4]}-{d[4:6]}-{d[6:]}'] = float(x['close'])
                 ok = True
                 break
             except Exception as e:
                 print(f'csindex {code} {y} 第{attempt+1}次失败：{e}')
-                time.sleep(2)
-        if not ok and not out:
-            raise RuntimeError(f'中证 {code} {y} 年数据抓取失败')
-        time.sleep(0.4)
+                time.sleep(1.2 * (attempt + 1))
+        if not ok:
+            print(f'警告：中证 {code} {y} 年多次抓取失败，本次该年留空（若有缓存会自动保留旧值）')
+        time.sleep(0.32)
     return dict(sorted(out.items()))
 
 def csindex():
@@ -113,6 +118,235 @@ def tk_series(code, market='cn', count=1300):
 def csindex_range(code, start_year, end_year):
     """顺序分年抓取中证指数收盘价。"""
     return csindex_years(range(start_year, end_year + 1), code)
+
+def clean_intraday(out, market='cn'):
+    now = dt.datetime.now(BJ)
+    if market == 'cn' and (now.hour, now.minute) < (16, 0):
+        out.pop(now.strftime('%Y-%m-%d'), None)
+    elif market == 'hk' and (now.hour, now.minute) < (16, 30):
+        out.pop(now.strftime('%Y-%m-%d'), None)
+    elif market == 'us':
+        nynow = dt.datetime.now(NY)
+        td = nynow.strftime('%Y-%m-%d')
+        if (nynow.hour, nynow.minute) < (16, 20) and td in out:
+            out.pop(td, None)
+    return out
+
+def tk_daily_full(code, market='cn', min_date='2011-01-01'):
+    """分最多两页拉取约 15 年日线（腾讯单次上限约 2000 条），覆盖 2011 年初起的 5 年分位窗口。"""
+    end = ''
+    out = {}
+    for page in range(3):
+        if market == 'us':
+            url = f'https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param={code},day,,{end},2000,qfq'
+        else:
+            url = f'https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param={code},day,,{end},2000'
+        j = get(url, 'https://gu.qq.com/', timeout=20)
+        s = (j.get('data') or {}).get(code) or {}
+        k = s.get('day') or s.get('qfqday') or []
+        if not k:
+            break
+        batch = {r[0]: float(r[2]) for r in k if len(r) >= 3}
+        clean_intraday(batch, market)
+        for d, v in batch.items():
+            if d >= min_date:
+                out[d] = v
+        earliest = min(batch)
+        if earliest <= min_date:
+            break
+        end = (dt.date.fromisoformat(earliest) - dt.timedelta(days=1)).isoformat()
+        time.sleep(0.15)
+    return dict(sorted(out.items()))
+
+def tk_week_series(code, market='cn', count=560):
+    """周线约 10.7 年；当前未走完的本周 K 线剔除。"""
+    if market == 'us':
+        url = f'https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param={code},week,,,{count},qfq'
+    else:
+        url = f'https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param={code},week,,,{count}'
+    j = get(url, 'https://gu.qq.com/', timeout=15)
+    s = (j.get('data') or {}).get(code) or {}
+    k = s.get('week') or s.get('qfqweek') or []
+    rows = [(r[0], float(r[2])) for r in k if len(r) >= 3]
+    loc = dt.datetime.now(NY if market == 'us' else BJ)
+    monday = (loc.date() - dt.timedelta(days=loc.weekday())).isoformat()
+    if loc.weekday() < 5 and rows and rows[-1][0] >= monday:
+        rows = rows[:-1]
+    return dict(rows)
+
+def weekly_from_daily(dic):
+    out = {}
+    for d, v in sorted(dic.items()):
+        iso = dt.date.fromisoformat(d).isocalendar()
+        out[(iso[0], iso[1])] = (d, v)
+    return {v[0]: v[1] for v in out.values()}
+
+def ten_years_ago_iso():
+    d = dt.datetime.now(BJ).date()
+    try:
+        return d.replace(year=d.year - 10).isoformat()
+    except ValueError:
+        return d.replace(year=d.year - 10, day=28).isoformat()
+
+# 近10年回测/轮动观察池 12 个指数：
+# (pid, 名称, 对应便宜资产aid, ETF代码, 腾讯代码, 中证代码, 展示分组, 是否属于医药消费链)
+POOL_DEFS = [
+    ('csi300', '沪深300', 'a_300', '510300', 'sh000300', '000300', '宽基', False),
+    ('csi500', '中证500', 'a_500', '510500', 'sh000905', '000905', '宽基', False),
+    ('csi1000', '中证1000', 'a_1000', '512100', 'sh000852', '000852', '宽基', False),
+    ('sz50', '上证50', 'a_sz50', '510050', 'sh000016', '000016', '宽基', False),
+    ('cyb', '创业板指', 'a_cyb', '159915', 'sz399006', None, '宽基', False),
+    ('zzhl', '中证红利', 'd_zz', '515080', 'sh000922', '000922', '红利金融', False),
+    ('broker', '证券公司', 'i_broker', '512880', 'sz399975', '399975', '行业', False),
+    ('bank', '中证银行', 'i_bank', '512800', 'sz399986', '399986', '红利金融', False),
+    ('med', '中证医疗', 'i_med', '512170', 'sz399989', '399989', '医药消费链', True),
+    ('pharma', '全指医药', 'i_pharma', '159938', 'sh000991', '000991', '医药消费链', True),
+    ('cons', '中证消费', 'i_cons', '159928', 'sh000932', '000932', '医药消费链', True),
+    ('hlv', '红利低波', 'd_hl', '512890', None, 'H30269', '红利金融', False),
+]
+
+HIST_MIN_DATE = '2011-01-01'
+
+def build_pool(prev_data, h30269_full=None):
+    """12 指数日线池 + 红利低波全收益/沪深300全收益基准，带旧 data.js 缓存增量合并。"""
+    prev_pool = (prev_data or {}).get('pool') or {}
+    prev_hist = prev_pool.get('hist') or {}
+
+    prev_dates = prev_pool.get('dates') or []
+    cached = {}
+    for key in [p[0] for p in POOL_DEFS] + ['hlvTr', 'csiTr']:
+        arr = prev_hist.get(key) or []
+        cached[key] = {d: float(v) for d, v in zip(prev_dates, arr) if v is not None} if len(arr) == len(prev_dates) and prev_dates else {}
+
+    cur_year = dt.datetime.now(BJ).year
+    cal_ref = None
+    tk_results = {}
+    tk_codes = {pid: tkc for pid, _, _, _, tkc, *_ in POOL_DEFS if tkc}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = {pid: ex.submit(tk_daily_full, tkc, 'cn', HIST_MIN_DATE) for pid, tkc in tk_codes.items()}
+        for pid, f in futs.items():
+            try:
+                tk_results[pid] = f.result()
+            except Exception as e:
+                print(f'池内腾讯日线 {pid} 抓取失败：{e}')
+                tk_results[pid] = {}
+
+    # 沪深300 交易日历（真实开市日，剔除合成 1 月 1 日）
+    cal_csi = sorted(d for d in tk_results.get('csi300', {}).keys() if d >= HIST_MIN_DATE)
+    if not cal_csi:
+        raise RuntimeError('沪深300 交易日历为空，无法构建池矩阵')
+    cal_ref = cal_csi
+
+    def fetch_cs_cached(code, cache_key, also_have=None, always_recent=False):
+        old = dict(cached.get(cache_key) or {})
+        have = dict(also_have or {})
+        have.update(old)
+        # 某年在「腾讯新抓 + 历史缓存」中不足 180 个交易日才向官网补抓；
+        # 官网独有的全收益/红利低波序列每次只补当年收盘即可
+        missing_years = []
+        for y in range(2011, cur_year + 1):
+            cnt = sum(1 for d in have if d.startswith(str(y)))
+            if cnt < 180 or (always_recent and y == cur_year):
+                missing_years.append(y)
+        fresh = {}
+        if missing_years:
+            print(f'池内中证 {code} ({cache_key}) 需补抓年份：{missing_years}')
+            try:
+                fresh = csindex_years(missing_years, code)
+            except Exception as e:
+                print(f'中证 {code} 补抓异常：{e}')
+        merged = dict(old)
+        merged.update(also_have or {})
+        merged.update(fresh)
+        return merged
+
+    merged_map = {}
+    for pid, name, aid, etf_code, tkc, csc, grp, is_h in POOL_DEFS:
+        dic = dict(tk_results.get(pid) or {})
+        if pid == 'hlv' and h30269_full:
+            dic.update(h30269_full)
+        if csc:
+            csdic = fetch_cs_cached(csc, pid, also_have=dic, always_recent=(pid == 'hlv'))
+            dic = csdic
+        # 再叠加一次缓存（防止本次腾讯个别页失败导致历史丢失）
+        for d, v in (cached.get(pid) or {}).items():
+            dic.setdefault(d, v)
+        merged_map[pid] = dic
+
+    hlv_tr = fetch_cs_cached('H20269', 'hlvTr', always_recent=True)
+    csi_tr = fetch_cs_cached('H00300', 'csiTr', always_recent=True)
+    if not hlv_tr or not csi_tr:
+        print('警告：全收益基准序列偏少，页面将退化为仅用价格指数对照')
+
+    # 对齐到沪深300日历并前值填充（剔除尚未有数据的起始段）
+    keys = [p[0] for p in POOL_DEFS]
+    first_ok = {}
+    for pid in keys:
+        ds = sorted(d for d in merged_map[pid] if d in set(cal_ref))
+        first_ok[pid] = ds[0] if ds else '2099-01-01'
+    start_cal = max([d for d in cal_ref if d >= HIST_MIN_DATE][:1] or ['2099-01-01'])
+    # 只要求 2012 年以后全部齐备，或按全部序列首个非空日期最大值
+    valid_start = max([v for v in first_ok.values() if v < '2099-01-01'] or ['2099-01-01'])
+    cal = [d for d in cal_ref if d >= valid_start]
+
+    def align(dic):
+        out = []; last = None
+        for d in cal:
+            if d in dic:
+                last = dic[d]
+            out.append(last)
+        return out
+
+    aligned = {pid: align(merged_map[pid]) for pid in keys}
+    # 去掉开头仍无值的日期
+    lead = 0
+    while lead < len(cal) and any(aligned[pid][lead] is None for pid in keys):
+        lead += 1
+    cal = cal[lead:]
+
+    hist = {}
+    items = []
+    for pid, name, aid, etf_code, tkc, csc, grp, is_h in POOL_DEFS:
+        arr = aligned[pid][lead:]
+        hist[pid] = [round(v, 2) for v in arr]
+        items.append({'id': pid, 'name': name, 'aid': aid, 'etfCode': etf_code,
+                      'group': grp, 'health': bool(is_h)})
+    hist['hlvTr'] = [round(v, 2) if v is not None else None for v in align(hlv_tr)[lead:]]
+    hist['csiTr'] = [round(v, 2) if v is not None else None for v in align(csi_tr)[lead:]]
+    print(f'轮动池矩阵完成：{len(cal)} 个交易日（{cal[0]} ~ {cal[-1]}），共 {len(items)} 个指数')
+    return {'dates': cal, 'items': items, 'hlvTr': hist['hlvTr'], 'csiTr': hist['csiTr'], 'hist': hist}
+
+def build_series10(tasks, metals, pool_full_h30269):
+    """全部卡片/弹窗可用的近10年周线序列（键与 series 对齐）。"""
+    s10 = {}
+    ten_min = ten_years_ago_iso()
+    w_tasks = {}
+    for _, _, items in OVERVIEW_GROUPS:
+        for key, _, _, tcode, mkt in items:
+            w_tasks['ov_' + key] = (tcode, mkt)
+    for d in ASSET_DEFS:
+        if d[6][0] == 'tk':
+            w_tasks['asset_' + d[0]] = (d[6][1], d[6][2])
+    # 池内 12 个指数若有现货周线也补上（前端弹窗优先用池内日线，周线做兜底）
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = {k: ex.submit(tk_week_series, c, m, 560) for k, (c, m) in w_tasks.items()}
+        for k, f in futs.items():
+            try:
+                dic = {d: v for d, v in f.result().items() if d >= ten_min}
+                if len(dic) > 50:
+                    s10[k] = [[d, round(v, 2 if v >= 50 else 3)] for d, v in sorted(dic.items())]
+            except Exception as e:
+                print(f'10年周线 {k} 抓取失败（忽略）：{e}')
+    if pool_full_h30269:
+        w = weekly_from_daily({d: v for d, v in pool_full_h30269.items() if d >= ten_min})
+        if w:
+            s10['asset_d_hl'] = [[d, round(v, 4)] for d, v in sorted(w.items())]
+    for sym, key in [('XAU', 'xau'), ('XAG', 'xag')]:
+        if sym in metals:
+            w = weekly_from_daily({d: metals[sym][d] for d in metals[sym] if d >= ten_min})
+            if w:
+                s10[key] = [[d, round(v, 4)] for d, v in sorted(w.items())]
+    return s10
 
 def sina_metal(sym):
     url = (f'https://stock2.finance.sina.com.cn/futures/api/jsonp_v2.php/var%20t=/'
@@ -207,7 +441,7 @@ def score_label(score):
         return '中性 · 持有/定投', 'mid'
     return '偏高 · 不追新高', 'hot'
 
-def build_extra(rows):
+def build_extra(rows, prev_data=None):
     series, series_long = {}, {}
     tasks = {}
     # 收集所有需要的腾讯序列统一并发抓取
@@ -232,18 +466,32 @@ def build_extra(rows):
             except Exception as e:
                 print(f'序列 {k} 抓取失败（跳过对应卡片）：{e}')
 
-    # 中证红利低波 5 年历史（优先官网指数点位，失败退回 ETF 未复权价）
+    # 轮动观察池 12 指数长历史（带缓存增量），并复用其中的红利低波日线供卡片/10年图使用
+    pool_data = None
+    h30269_full = {}
+    try:
+        pool_data = build_pool(prev_data)
+        ph_arr = (pool_data.get('hist') or {}).get('hlv') or []
+        h30269_full = {d: v for d, v in zip(pool_data.get('dates') or [], ph_arr) if v is not None}
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        pool_data = (prev_data or {}).get('pool')
+
+    # 中证红利低波 5 年历史（优先池内官网全量切片，缺失再单独抓官网）
     trade_cal = set(tasks.get('csi300', (None, {}))[1].keys())
-    for aid, csi_code, etf_code in [('d_hl', 'H30269', 'sh512890')]:
-        try:
-            dic = csindex_range(csi_code, 2021, dt.datetime.now(BJ).year)
-            if len(dic) < 500:
-                raise ValueError('中证历史返回过少')
-            if trade_cal:
-                dic = {k: v for k, v in dic.items() if k in trade_cal}
-            tasks['idx_' + aid] = (csi_code, dic)
-        except Exception as e:
-            print(f'{csi_code} 官网长历史失败，用 ETF 价格替代：{e}')
+    if h30269_full:
+        tasks['idx_d_hl'] = ('H30269', {d: v for d, v in h30269_full.items() if (not trade_cal or d in trade_cal)})
+    else:
+        for aid, csi_code, etf_code in [('d_hl', 'H30269', 'sh512890')]:
+            try:
+                dic = csindex_range(csi_code, 2021, dt.datetime.now(BJ).year)
+                if len(dic) < 500:
+                    raise ValueError('中证历史返回过少')
+                if trade_cal:
+                    dic = {k: v for k, v in dic.items() if k in trade_cal}
+                tasks['idx_' + aid] = (csi_code, dic)
+            except Exception as e:
+                print(f'{csi_code} 官网长历史失败，用 ETF 价格替代：{e}')
 
     # 估值快照（蛋卷）
     eva = {}
@@ -461,12 +709,20 @@ def build_extra(rows):
                 'note': f"金银比 {gsr_summary['cur']} 处于近 20 年 {gsr_summary['pct20y']:.0f}% 分位，说明白银相对黄金偏便宜；但白银较 1 月高点暴跌后仍处近 5 年价格 {ms['pricePct5y']:.0f}% 分位，且年化波动率远高于黄金，仓位宜轻。161226 为期货 LOF，场内常溢价，务必先核对净值。",
             })
 
-    return overview, metal_cards, gsr_summary, assets, series, series_long
+    try:
+        series10 = build_series10(tasks, metals, h30269_full)
+        print(f'近10年周线序列完成：{len(series10)} 条')
+    except Exception as e:
+        print('近10年周线序列构建失败：', e)
+        series10 = (prev_data or {}).get('series10') or {}
+
+    return overview, metal_cards, gsr_summary, assets, series, series_long, series10, pool_data
 
 def main():
     # 读取上一次已提交的数据，用于判断本次运行是否出现新信号
     prev_pos, prev_sd = None, None
     data_file = HERE / 'data.js'
+    prev = {}
     if data_file.exists():
         try:
             txt = data_file.read_text(encoding='utf-8')
@@ -506,11 +762,19 @@ def main():
     is_new_signal = (prev_pos is not None and (pos != prev_pos or sd != prev_sd))
 
     try:
-        overview, metal_cards, gsr_summary, assets, series, series_long = build_extra(rows)
-        print(f'扩展数据完成：概览 {len(overview)} 卡，贵金属 {len(metal_cards)} 卡，买点资产 {len(assets)} 个')
+        overview, metal_cards, gsr_summary, assets, series, series_long, series10, pool_data = build_extra(rows, prev)
+        print(f'扩展数据完成：概览 {len(overview)} 卡，贵金属 {len(metal_cards)} 卡，买点资产 {len(assets)} 个，池 {len((pool_data or {}).get("items") or [])} 个')
     except Exception as e:
         import traceback; traceback.print_exc()
-        overview, metal_cards, gsr_summary, assets, series, series_long = [], [], None, [], {}, {}
+        # 扩展抓取整体异常时优先保留上一份有效数据，避免网站出现空卡片
+        overview = prev.get('overview') or []
+        metal_cards = prev.get('metalCards') or []
+        gsr_summary = prev.get('gsr')
+        assets = prev.get('assets') or []
+        series = prev.get('series') or {}
+        series_long = prev.get('seriesLong') or {}
+        series10 = prev.get('series10') or {}
+        pool_data = prev.get('pool')
 
     data = {
         'updated': now.strftime('%Y-%m-%d %H:%M'),
@@ -523,6 +787,8 @@ def main():
         'assets': assets,
         'series': series,
         'seriesLong': series_long,
+        'series10': series10,
+        'pool': pool_data,
     }
     payload = 'window.DATA=' + json.dumps(data, ensure_ascii=False, separators=(',', ':')) + ';'
     data_file.write_text(payload, encoding='utf-8')
