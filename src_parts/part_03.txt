@@ -1,0 +1,154 @@
+      <li><b>底仓与轮动赚的是不同的钱</b>：两者日收益相关性约 0.5。红利风格长牛年份（如 2021–2025）纯轮动会明显跑输红利低波；成长/估值修复年份（如 2019–2020）轮动可能大幅反超。搭在一起主要价值是削峰填谷、缩短回本时间，而非保证每年跑赢。</li>
+      <li><b>“医药消费限 2 槽”有样本内偏乐观成分</b>：这条约束是复盘 2025–2026 年回撤成因后加上的，虽然“别把 4 个槽全押在同一产业链”逻辑上合理，但回测改善幅度不能当成未来保证，建议先用模拟盘跟踪几个月。</li>
+      <li><b>分红口径差异</b>：轮动买卖收益用<b>价格指数</b>计算（未计持仓期间分红，略低估轮动收益）；红利低波底仓和沪深300对照分别用<b>全收益指数 H20269、H00300</b>（含分红再投资）。</li>
+      <li><b>历史回测不等于未来</b>：参数在 15%–25% 买入、45%–50% 卖出邻域表现较平坦，但依然是历史数据挑出来的。观察池未纳入黄金、纳指等长趋势资产——它们的长期价格中枢不断上移，不适合套用 5 年价格分位 20/50 规则。</li>
+      <li><b>本页非持牌投资顾问意见</b>，所有模拟盘持仓与计划仅为量化规则演示，不构成投资建议，实盘买卖与仓位由你自己决定。</li>
+    </ul>
+  </section>
+</div>
+
+<div class="view" id="v-rotation" hidden>
+  <div class="warnbox" style="margin-top:0">策略口径：x = 创业板指 399006 ÷ 中证红利低波 H30269（<b>价格指数</b>比值）。x &lt; 0.19 换入创业板（159915），x &gt; 0.34 换入红利低波（512890），中间区间维持原持仓。本模块与「便宜资产」是两套独立思路：轮动看相对强弱，估值买点看绝对贵贱，请不要混用两套规则。</div>
+  <section class="card">
+    <div class="mute">按创业板与红利低波轮动规则，现在应当</div>
+    <div id="rSig" style="font-size:30px;font-weight:800;line-height:1.3;margin:4px 0">读取中…</div>
+    <div id="rInfo" class="mute"></div>
+    <div id="rWarn" style="color:var(--up);font-weight:700"></div>
+    <div id="rotbar"><i></i><i></i><i></i><span id="rotpin"></span></div>
+    <div class="row"><small>低于 0.19 换创业板</small><small>中间区间维持原持仓</small><small>高于 0.34 换红利低波</small></div>
+    <p id="rGap"></p><p id="rAdvice" class="mute"></p>
+    <button class="btn ghost sm" onclick="switchView('tools')">去测算这笔钱的仓位上限 →</button>
+  </section>
+  <section class="card">
+    <h3>按你的持仓怎么做</h3><dl id="rTodo"></dl>
+  </section>
+  <section class="card">
+    <h3>信号出现后怎么做</h3>
+    <ol><li>只看收盘比值，盘中穿线不算（北京时间 16:00 前抓取的 A 股盘中价会自动剔除）。</li><li>下一个交易日卖出原 ETF、买入新 ETF（回测按次日收盘价计算）。</li><li>也可分批切换：回测里分 60 个交易日和一次换完，年化差别很小。</li><li>新换仓信号出现时仓库会自动建 Issue 提醒并 @ 你（GitHub 会发邮件到注册邮箱）。</li></ol>
+  </section>
+  <section class="card">
+    <div class="row"><h3 style="margin:0">价格比值走势</h3>
+      <div id="rChartBtns"><button class="tbtn" data-n="120">近半年</button><button class="tbtn on" data-n="633">全部（近2年半）</button></div>
+    </div>
+    <div id="rChartBox"></div>
+    <small>圆点为历史换仓信号（2024-05 之前的信号不在该图时间范围内）。</small>
+  </section>
+  <section class="card">
+    <h3>历次换仓之后发生了什么</h3>
+    <div class="tabs"><button type="button" id="t_tr" class="chip on">含分红（全收益）</button><button type="button" id="t_p" class="chip">仅价格指数</button></div>
+    <div class="scroll"><table id="rLog"></table></div>
+    <small id="rLogNote"></small>
+    <p>换仓信号不等于底部：2015 年和 2018 年换仓后都一度浮亏约三成。两次信号之间通常隔 2 到 3 年多。</p>
+  </section>
+  <section class="card">
+    <h3>回测参考（2013-01-04 至 2026-12-25）</h3>
+    <div class="scroll"><table>
+      <tr><th>做法</th><th>年化（含分红）</th><th>回撤（含分红）</th><th>年化（仅价格）</th><th>回撤（仅价格）</th></tr>
+      <tr><td>0.19/0.34 轮动</td><td><b>26.5%</b></td><td>42.5%</td><td>23.2%</td><td>43.6%</td></tr>
+      <tr><td>一直拿创业板</td><td>9.2%</td><td>69.2%</td><td>8.4%</td><td>69.7%</td></tr>
+      <tr><td>一直拿红利低波</td><td>12.3%</td><td>42.5%</td><td>7.4%</td><td>43.6%</td></tr>
+    </table></div>
+    <ul>
+      <li>信号按价格比值判断，“含分红”指持有期按全收益指数（创业板 R 399606、红利低波全收益 H20269）计算收益。全收益比值当前约 0.097，<b>不能把 0.19/0.34 直接套在全收益比值上</b>。</li>
+      <li>起点敏感：2016 年起手创业板含分红年化 12.6%（回撤 50.9%），起手红利低波年化 19.3%（回撤 36.2%）。135 组参数含分红年化中位 23.9%。</li>
+      <li>历史 5 次切换，阈值又是看着历史挑的；且未扣 ETF 费用与跟踪误差。红利低波编制规则在 2026-12-14 调整过。</li>
+    </ul>
+  </section>
+  <section class="card">
+    <h3>什么时候要重新评估这套轮动规则</h3>
+    <ul><li>价格比值跑出 2013 年以来区间（0.149–0.439）。</li><li>超过 4 年没有任何信号（历史间隔约 2.3–3.4 年）。</li><li>指数编制规则再次修改，或你的收入与用钱计划变了。</li></ul>
+  </section>
+</div>
+
+<div class="view" id="v-tools" hidden>
+  <section class="card">
+    <h3>工具 1：按能承受的最大亏损倒推投入上限</h3>
+    <div class="row" style="justify-content:flex-start">
+      <label>参考回撤口径 <select id="tAssetSel"></select></label>
+    </div>
+    <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
+      <label>打算投的钱（元）<br><input id="cap" type="number" style="width:170px"></label>
+      <label>最多能接受亏（元）<br><input id="loss" type="number" style="width:170px"></label>
+    </div>
+    <p id="sizeOut" class="mute" style="margin:6px 0 0"></p>
+  </section>
+
+  <section class="card">
+    <h3>工具 2：场内 ETF / LOF 溢价率速算（QDII 与白银 LOF 买前必查）</h3>
+    <p class="mute" style="margin:0 0 6px">跨境 ETF 和白银期货 LOF 经常因外汇额度限购出现<b>场内价格高于基金净值</b>的情况，高溢价买入后一旦溢价回落，即使指数没跌也会亏钱。净值请到基金公司官网、天天基金或券商 App 查“最新单位净值”。</p>
+    <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
+      <label>选择场内基金 <select id="pEtfSel"></select></label>
+      <label>场内现价（元）<br><input id="pPrice" type="number" step="0.001"></label>
+      <label>最新基金净值（元）<br><input id="pNav" type="number" step="0.001" placeholder="手动输入净值"></label>
+    </div>
+    <p id="pOut" class="mute"></p>
+  </section>
+
+  <section class="card">
+    <h3>工具 3：手动点位试算与轮动比值</h3>
+    <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
+      <label>创业板指点位 <input id="mc" type="number" placeholder="如 2150" style="width:130px"></label>
+      <label>红利低波点位 <input id="mh" type="number" placeholder="如 11391" style="width:130px"></label>
+    </div>
+    <p id="tryOut" class="mute"></p>
+    <hr style="border:none;border-top:1px solid var(--line);margin:12px 0">
+    <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
+      <label>计划买入价（元）<input id="bBuy" type="number" step="0.001" style="width:120px"></label>
+      <label>假设跌到 / 涨到（元）<input id="bTo" type="number" step="0.001" style="width:120px"></label>
+    </div>
+    <p id="bOut" class="mute"></p>
+  </section>
+
+  <section class="card">
+    <h3>工具 4：下单前逐条确认（勾选状态本机保存）</h3>
+    <div id="chkBox">
+      <label><input type="checkbox"> 已留够 3 到 6 个月生活费，这笔钱至少 3 年用不到</label>
+      <label><input type="checkbox"> 没有借钱、没有用融资或杠杆</label>
+      <label><input type="checkbox"> 如果买的是 QDII / LOF（跨境、白银等），已核对最新净值与溢价率</label>
+      <label><input type="checkbox"> 想清楚这次用的是「轮动规则」还是「估值分批」，两种规则不临时混用</label>
+      <label><input type="checkbox"> 能接受账面浮亏 30%–45% 时仍按计划执行，不情绪化割肉</label>
+      <label><input type="checkbox"> 接受三档参考买点可能两三年都等不到，或有信号后几年不换仓</label>
+    </div>
+    <p id="chkLeft" class="mute"></p>
+  </section>
+
+  <p class="mute"><small>轮动资金测算默认按历史最大回撤约 44%（保守取整）与 60% 极端回撤倒推；选择具体资产时按该资产近 5 年最大回撤与 1.25 倍压力回撤测算。所有输入仅保存在你的浏览器 localStorage。</small></p>
+</div>
+
+<footer>
+  <small>数据来源：中证指数官网（红利低波 H30269 / 全收益 H20269、沪深300全收益 H00300 及中证行业指数）、腾讯行情（A股/港股/美股指数与场内 ETF，含 10 年日线/周线）、新浪财经（伦敦金 XAU / 伦敦银 XAG 现货）、蛋卷基金公开估值接口（PE/PB/股息率及分位，分位统计窗口以其官网口径为准）。自动更新：工作日北京时间 17:30、21:30（修改代码文件也会自动运行）。创业板×红利轮动回测截至 2026-12-25；「双账户」回测与 10 年价格区间随每次抓取自动滚动更新，未扣 ETF 管理费与跟踪误差。<b>本页按专业投顾思路整理，提供依据与测算，不替你做决定，并非持牌投资顾问意见，不构成投资建议。</b></small>
+</footer>
+</main>
+
+<div class="mask" id="mask">
+  <div class="modal" role="dialog" aria-modal="true">
+    <button class="close" id="mClose" aria-label="关闭">✕</button>
+    <div id="mBody"></div>
+  </div>
+</div>
+<script src="data.js"></script>
+<script>
+(function(){
+'use strict';
+const D = window.DATA || {};
+const SER = D.series || {}, SL = D.seriesLong || {}, SL10 = D.series10 || {};
+const ASSETS = D.assets || [];
+const $ = id => document.getElementById(id);
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (n,d=2) => (n==null||isNaN(n)) ? '—' : Number(n).toLocaleString('zh-CN',{minimumFractionDigits:d,maximumFractionDigits:d});
+const store = {
+  get(k, def){ try{ const v=localStorage.getItem('cna2_'+k); return v==null?def:JSON.parse(v);}catch(e){return def;} },
+  set(k, v){ try{localStorage.setItem('cna2_'+k, JSON.stringify(v));}catch(e){} }
+};
+function chgSpan(v, digits=2){ const c=v>0?'up':(v<0?'dn':'fl'); return `<span class="chg ${c}">${v>0?'+':''}${Number(v).toFixed(digits)}%</span>`; }
+function scoreLabel(s){ if(s==null)return['估值分位暂缺','mid']; if(s<20)return['便宜区','good']; if(s<35)return['偏低 · 逢跌关注','blue']; if(s<60)return['中性 · 持有/定投','mid']; return['偏高 · 不追新高','hot']; }
+
+const themeInit = store.get('theme', matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+function setTheme(t){ document.documentElement.dataset.theme=t; $('themeBtn').textContent = t==='dark'?'浅色模式':'深色模式'; store.set('theme',t); }
+setTheme(themeInit);
+$('themeBtn').onclick = ()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+
+let currentView = 'overview';
+function switchView(v, pushHash=true){
+  if(!['overview','cheap','dual','rotation','tools'].includes(v)) v='overview';
+  currentView = v;
