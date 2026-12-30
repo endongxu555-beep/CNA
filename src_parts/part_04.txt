@@ -1,0 +1,189 @@
+  document.querySelectorAll('.view').forEach(el=>el.hidden = el.id!=='v-'+v);
+  document.querySelectorAll('#mainNav button').forEach(b=>b.classList.toggle('on', b.dataset.v===v));
+  if(pushHash && location.hash!=='#'+v) location.hash = v;
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+document.querySelectorAll('#mainNav button').forEach(b=>b.onclick=()=>switchView(b.dataset.v));
+window.addEventListener('hashchange', ()=>switchView(location.hash.slice(1), false));
+window.switchView = switchView;
+window.setCat = setCat;
+
+function valsOf(arr){ return (arr||[]).map(r=>r[1]); }
+function drawChart(box, cfg){
+  const a = cfg.data, n = a.length;
+  if(!n){ box.innerHTML='<small>暂无走势数据</small>'; return; }
+  const W=700, H=cfg.height||270, L=12, R=60, T=14, B=28, PW=W-L-R, PH=H-T-B;
+  const vals = a.map(r=>r[1]);
+  let extras = vals.slice();
+  (cfg.refs||[]).forEach(r=>{ if(r.includeMinMax!==false) extras.push(r.v); });
+  (cfg.lines||[]).forEach(l=>l.values.forEach(v=>{ if(v!=null) extras.push(v); }));
+  let min = Math.min(...extras), max = Math.max(...extras);
+  const span = (max-min)||1; min -= span*0.06; max += span*0.06;
+  const X = i => L + (n===1?0:i/(n-1))*PW;
+  const Y = v => T + (max-v)/(max-min)*PH;
+  const fy = cfg.fmtY || (v=>fmt(v,2));
+  let svg = `<svg viewBox="0 0 ${W} ${H}">`;
+  for(let k=0;k<=4;k++){
+    const v = min + (max-min)*k/4, y = Y(v);
+    svg += `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/>`;
+    svg += `<text x="${W-R+5}" y="${y+3.5}" font-size="10.5" fill="var(--mute)">${fy(v)}</text>`;
+  }
+  const sortedRefs = (cfg.refs||[]).slice().sort((a,b)=>Y(a.v)-Y(b.v));
+  let lastLabelY = -999;
+  sortedRefs.forEach(r=>{
+    const y = Y(r.v);
+    if(y < T+2 || y > H-B-2) return;
+    svg += `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="${r.color}" stroke-width="1.2" stroke-dasharray="5 4"/>`;
+    if(r.tag){
+      let ty = Math.max(T+11, y-5, lastLabelY + 18);
+      if(ty > H-B-2) ty = lastLabelY + 18;
+      lastLabelY = ty;
+      svg += `<text x="${L+4}" y="${ty.toFixed(1)}" font-size="10.5" font-weight="600" fill="${r.color}">${esc(r.tag)}</text>`;
+    }
+  });
+  const pts = a.map((r,i)=>`${X(i).toFixed(1)},${Y(r[1]).toFixed(1)}`).join(' ');
+  svg += `<polygon points="${L},${H-B} ${pts} ${X(n-1)},${H-B}" fill="var(--accent)" opacity="0.07"/>`;
+  (cfg.lines||[]).forEach(l=>{
+    const lp = l.values.map((v,i)=>v==null?'':`${X(i).toFixed(1)},${Y(v).toFixed(1)}`).filter(Boolean).join(' ');
+    if(lp) svg += `<polyline fill="none" stroke="${l.color}" stroke-width="1.3" stroke-dasharray="4 3" points="${lp}"/>`;
+  });
+  svg += `<polyline fill="none" stroke="var(--ink)" stroke-width="1.7" points="${pts}"/>`;
+  (cfg.points||[]).forEach(p=>{
+    const idx = a.findIndex(r=>r[0]===p.date);
+    if(idx>=0) svg += `<circle cx="${X(idx)}" cy="${Y(a[idx][1])}" r="4.5" fill="${p.color}"/>`;
+  });
+  const ticks = n>2?[0, Math.floor((n-1)/2), n-1]:[0];
+  ticks.forEach((idx,j)=>{
+    const anchor = j===0?'start':(j===ticks.length-1?'end':'middle');
+    svg += `<text x="${X(idx)}" y="${H-8}" text-anchor="${anchor}" font-size="10.5" fill="var(--mute)">${a[idx][0]}</text>`;
+  });
+  svg += `<g class="xh" style="display:none"><line x1="0" x2="0" y1="${T}" y2="${H-B}" stroke="var(--mute)" stroke-dasharray="3 3"/><circle cx="0" cy="0" r="4" fill="var(--accent)"/></g>`;
+  svg += `<rect x="${L}" y="${T}" width="${PW}" height="${PH}" fill="transparent" style="cursor:crosshair"/>`;
+  svg += `</svg><div class="ctip"></div>`;
+  box.innerHTML = svg;
+  box.classList.add('chartbox');
+  const s = box.querySelector('svg'), g = s.querySelector('.xh'), tip = box.querySelector('.ctip');
+  s.addEventListener('pointermove', ev=>{
+    const rect = s.getBoundingClientRect();
+    if(!rect.width) return;
+    const sx = (ev.clientX - rect.left) * (W / rect.width);
+    const idx = Math.max(0, Math.min(n-1, Math.round((sx - L) / PW * (n-1))));
+    const x = X(idx), y = Y(a[idx][1]);
+    g.style.display = ''; g.querySelector('line').setAttribute('x1', x); g.querySelector('line').setAttribute('x2', x);
+    const c = g.querySelector('circle'); c.setAttribute('cx', x); c.setAttribute('cy', y);
+    const firstV = vals[0], chg = (a[idx][1]/firstV-1)*100;
+    tip.style.display = 'block';
+    tip.innerHTML = `${a[idx][0]}<br><b>${fy(a[idx][1])}</b> <span class="${chg>=0?'up':'dn'}">(${chg>=0?'+':''}${chg.toFixed(1)}%)</span>`;
+    const lx = (x/W)*rect.width;
+    tip.style.left = Math.min(rect.width-160, Math.max(2, lx+14)) + 'px';
+    tip.style.top = '4px';
+  });
+  s.addEventListener('pointerleave', ()=>{ g.style.display='none'; tip.style.display='none'; });
+}
+
+function sparkSVG(vals, up){
+  if(!vals || vals.length<2) return '';
+  const v = vals.slice(-90), min=Math.min(...v), max=Math.max(...v), sp=(max-min)||1, w=176, h=38;
+  const pts = v.map((x,i)=>`${(i/(v.length-1)*w).toFixed(1)},${(h-2-(x-min)/sp*(h-6)).toFixed(1)}`).join(' ');
+  const col = up?'var(--up)':'var(--down)';
+  return `<svg viewBox="0 0 ${w} ${h}" style="margin-top:6px" preserveAspectRatio="none"><polygon points="0,${h} ${pts} ${w},${h}" fill="${col}" opacity="0.10"/><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.6"/></svg>`;
+}
+
+function ma250Arr(a){
+  const out = new Array(a.length).fill(null); let sum=0;
+  for(let i=0;i<a.length;i++){ sum+=a[i][1]; if(i>=250) sum-=a[i-250][1]; if(i>=249) out[i]=sum/250; }
+  return out;
+}
+
+let customW = null;
+function assetScore(a){
+  if(a.isMetal || !customW) return {score:a.score, label:a.label, tone:a.tone};
+  const parts = [[customW.pe, a.pePct],[customW.pb, a.pbPct],[customW.pr, a.pricePct5y]];
+  const sw = parts.reduce((s,p)=>s+(p[1]!=null?p[0]:0),0);
+  if(!sw){ const [label,tone]=scoreLabel(a.pricePct5y); return {score:a.pricePct5y, label, tone}; }
+  const sc = Math.round(parts.reduce((s,p)=>s+(p[1]!=null?p[0]*p[1]:0),0)/sw*10)/10;
+  const [label,tone] = scoreLabel(sc);
+  return {score:sc, label, tone};
+}
+
+let ovFilter = 'all', gsrRange = 'long';
+const OV_ASSET_MAP = {csi300:'a_300', cyb:'a_cyb', star50:'a_star', hsi:'h_hsi', hstech:'h_hstech', spx:'h_spx', ndx:'h_ndx', xau:'m_gold', xag:'m_silver', sh518880:'m_gold', sz161226:'m_silver'};
+
+function renderTopMeta(){
+  const r = D.rows||[], lastD = r.length?r[r.length-1][0]:'—';
+  const stale = r.length && (Date.now() - new Date(lastD+'T00:00:00+08:00') > 5*864e5);
+  $('topmeta').innerHTML = `<span class="dot${stale?' stale':''}"></span>抓取 ${esc(D.updated||'—')} · 轮动收盘 ${esc(lastD)}${stale?' · 数据超期请查 Actions':''}`;
+}
+
+function renderOverview(){
+  renderTopMeta();
+  const r = D.rows||[], assets = ASSETS.filter(a=>!a.isMetal).map(a=>({a, s:assetScore(a)})).sort((x,y)=>x.s.score-y.s.score);
+  const best = assets[0];
+  let kpiRot = '';
+  if(r.length){
+    const [d,c,h] = r[r.length-1], x=c/h, pos = D.pos||'红', sd = D.signalDate||'—';
+    const line = pos==='红'?0.19:0.34, gap = Math.abs(1-line/x)*100;
+    kpiRot = `<div class="kcard"><div class="row"><span class="mute" style="font-size:12.5px">创业板×红利轮动</span><span class="pill ${pos==='红'?'p-hot':'p-blue'}">当前信号</span></div>
+      <div style="font-size:23px;font-weight:800;margin:6px 0 2px;color:${pos==='红'?'#b3362b':'#2456d6'}">继续持有${pos==='红'?'红利低波':'创业板'}</div>
+      <div class="mute" style="font-size:12.5px">比值 ${x.toFixed(4)} · 信号日 ${esc(sd)}</div>
+      <div style="font-size:12.5px;margin-top:4px">距换仓线还需相对${pos==='红'?'跌':'涨'} <b>${gap.toFixed(1)}%</b></div>
+      <button class="btn ghost sm" style="margin-top:8px" onclick="switchView('rotation')">进入轮动详情 →</button></div>`;
+  }
+  const kpiBest = best ? `<div class="kcard"><div class="row"><span class="mute" style="font-size:12.5px">当前便宜分最低（权益类）</span><span class="pill p-good">便宜度第一</span></div>
+      <div style="font-size:23px;font-weight:800;margin:6px 0 2px">${esc(best.a.name)} <span style="font-size:15px;color:var(--good-ink)">${best.s.score} 分</span></div>
+      <div class="mute" style="font-size:12.5px">对应 ${best.a.etfCode} · 现价 ¥${fmt(best.a.etfPrice,3)} · ${esc(best.s.label)}</div>
+      <div style="font-size:12.5px;margin-top:4px">PE 分位 ${best.a.pePct??'—'}% · PB 分位 ${best.a.pbPct??'—'}%</div>
+      <button class="btn ghost sm" style="margin-top:8px" onclick="openAssetModal('${best.a.id}')">查看参考买点 →</button></div>` : '';
+  const gs = D.gsr;
+  const kpiMetal = gs ? `<div class="kcard"><div class="row"><span class="mute" style="font-size:12.5px">贵金属与金银比</span><span class="pill p-blue">金银比</span></div>
+      <div style="font-size:23px;font-weight:800;margin:6px 0 2px">${fmt(gs.cur,2)} <span style="font-size:13px;font-weight:600;color:var(--mute)">20年分位 ${Math.round(gs.pct20y)}%</span></div>
+      <div class="mute" style="font-size:12.5px">金银比偏高：白银相对黄金偏便宜，但波动很大</div>
+      <div style="margin-top:2px">日变动 ${chgSpan(gs.chg)} <span class="mute" style="font-size:12px">${esc(gs.date)}</span></div>
+      <button class="btn ghost sm" style="margin-top:8px" onclick="switchView('cheap');setCat('贵金属')">看金银参考买点 →</button></div>` : '';
+
+  $('kpiRow').innerHTML = kpiRot + kpiBest + kpiMetal;
+
+  const ov = (D.overview||[]).filter(o=>ovFilter==='all'||o.group===ovFilter);
+  $('ovGrid').innerHTML = ov.map(o=>{
+    const s = SER[o.skey]||[], vals = s.map(x=>x[1]);
+    return `<article class="mcard" tabindex="0" role="button" onclick="openSeriesModal('ov','${o.key}')" onkeydown="if(event.key==='Enter')openSeriesModal('ov','${o.key}')">
+      <div class="nm">${esc(o.name)}</div><div class="sb">${esc(o.sub)}</div>
+      <div class="pr">${fmt(o.price, o.price<20?3:2)}</div>
+      <div class="row" style="gap:4px"><span>${chgSpan(o.chg)}</span><small>年内${o.ytd>0?'+':''}${o.ytd}%</small></div>
+      ${sparkSVG(vals, o.chg>=0)}
+      <div class="sb" style="margin-top:2px">截至 ${esc(o.date)}</div>
+    </article>`;
+  }).join('') || '<small>概览行情暂未加载，等待下次定时抓取或手动运行 update。</small>';
+
+  $('metalGrid').innerHTML = (D.metalCards||[]).map(m=>{
+    const s = SER[m.skey]||[], vals = s.map(x=>x[1]);
+    return `<article class="mcard" tabindex="0" role="button" onclick="openSeriesModal('metal','${m.key}')" onkeydown="if(event.key==='Enter')openSeriesModal('metal','${m.key}')">
+      <div class="nm">${esc(m.name)}</div><div class="sb">${esc(m.sub)}</div>
+      <div class="pr">${fmt(m.price, m.price<20?3:2)}</div>
+      <div>${chgSpan(m.chg)} <small>较上日/时点</small></div>
+      ${sparkSVG(vals, m.chg>=0)}
+      <div class="sb" style="margin-top:2px">${esc(m.date)}</div>
+    </article>`;
+  }).join('');
+
+  renderGsr(gsrRange);
+  $('topCheapGrid').innerHTML = assets.slice(0,6).map(({a})=>assetCardHTML(a)).join('');
+  renderDualBanner();
+}
+
+function renderGsr(range){
+  document.querySelectorAll('#gsrRangeBtns .tbtn').forEach(b=>b.classList.toggle('on', b.dataset.r===String(range)));
+  const gs = D.gsr;
+  if(!gs || !SER.gsr){ $('gsrBox').innerHTML='<small>暂无金银比数据</small>'; return; }
+  let arr = range==='long' ? (SL.gsr||SER.gsr) : SER.gsr.slice(-range);
+  const refs = [
+    {v:gs.p25, color:'#1a8754', tag:`25%分位 ${gs.p25}`, includeMinMax:false},
+    {v:gs.med, color:'#8a93a3', tag:`中位 ${gs.med}`, includeMinMax:false},
+    {v:gs.p75, color:'#c0392b', tag:`75%分位 ${gs.p75}`, includeMinMax:false},
+  ];
+  drawChart($('gsrBox'), {data:arr, refs, fmtY:v=>v.toFixed(1), height:250});
+}
+document.querySelectorAll('#gsrRangeBtns .tbtn').forEach(b=>b.onclick=()=>{gsrRange=b.dataset.r; renderGsr(gsrRange);});
+document.querySelectorAll('#ovChips .chip').forEach(b=>b.onclick=()=>{
+  ovFilter=b.dataset.g; document.querySelectorAll('#ovChips .chip').forEach(x=>x.classList.toggle('on',x===b)); renderOverview();
+});
