@@ -1,0 +1,148 @@
+      ${key==='xau'?'<small>虚线为 250 日均线（MA250）</small>':''}
+    </div>
+    <div id="sChart"></div>
+    <div class="m2" style="margin-top:8px">
+      <div><span>所选区间涨跌</span><b class="${chg>=0?'up':'dn'}">${chg>=0?'+':''}${chg.toFixed(1)}%</b></div>
+      <div><span>区间最高 / 最低</span><b>${fmt(hi,2)} / ${fmt(lo,2)}</b></div>
+      <div><span>最新价处该区间分位</span><b>${pctOfValue(vals, last)}%</b></div>
+      <div><span>区间最大回撤</span><b class="dn">${mddOfVals(vals).toFixed(1)}%</b></div>
+    </div>
+    ${m.warn?`<div class="warnbox">${esc(m.warn)}</div>`:''}
+    ${key==='gsr'&&D.gsr?`<div class="infobox" style="margin-top:10px">金银比当前 <b>${D.gsr.cur}</b>，处于近 20 年 <b>${D.gsr.pct20y}%</b> 分位（近 20 年 25%/50%/75%/90% 分位分别为 ${D.gsr.p25} / ${D.gsr.med} / ${D.gsr.p75} / ${D.gsr.p90}）。金银比高说明白银相对黄金便宜，常见于避险或衰退交易阶段，也可能意味着市场更看好黄金的金融属性。</div>`:''}
+    ${linkedId?`<div style="margin-top:12px"><button class="btn" onclick="openAssetModal('${linkedId}')">查看对应 ETF 的三档参考买点与测算 →</button></div>`:''}
+  `;
+  $('mBody').querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{ sModalState.range = (b.dataset.r==='long'||b.dataset.r==='10y')?b.dataset.r:+b.dataset.r; renderSeriesModal(); });
+  drawChart($('sChart'), {data:sub, refs, lines, fmtY:v=>isGsr?v.toFixed(1):fmt(v, m.price<20?3:2), height:270});
+}
+
+function calcPlan(a, total, includeFirst){
+  const tiers = a.tiers;
+  const firstRatio = includeFirst ? 0.3 : 0;
+  const firstMoney = total * firstRatio;
+  const firstShares = a.etfPrice>0 ? Math.floor(firstMoney / (a.etfPrice*100)) * 100 : 0;
+  const firstCost = firstShares * a.etfPrice;
+  const restMoney = total - firstMoney;
+  const wtSum = tiers.reduce((s,t)=>s+t.wt,0);
+  const rows = tiers.map(t=>{
+    const budget = restMoney * t.wt / wtSum;
+    const shares = t.etfPrice>0 ? Math.floor(budget / (t.etfPrice*100)) * 100 : 0;
+    return {...t, budget:Math.round(budget), shares, cost:shares*t.etfPrice};
+  });
+  const totShares = firstShares + rows.reduce((s,r)=>s+r.shares,0);
+  const totCost = firstCost + rows.reduce((s,r)=>s+r.cost,0);
+  const avg = totShares>0 ? totCost/totShares : 0;
+  return {firstMoney:firstCost, firstShares, firstBudget:Math.round(firstMoney), rows, totShares, totCost:Math.round(totCost), avg, avgLoss:totCost*a.mdd5y/100};
+}
+
+let aModalState = null;
+function openAssetModal(id, presetRange){
+  const a = ASSETS.find(x=>x.id===id);
+  if(!a) return;
+  aModalState = {a, range: presetRange||250, cap: store.get('planCap', 100000), first: a.tone==='good' || (a.tiers[0]&&a.tiers[0].hit)};
+  renderAssetModal();
+  $('mask').classList.add('open'); document.body.style.overflow='hidden';
+}
+function renderAssetModal(){
+  const {a, range, cap, first} = aModalState;
+  const isLong = range==='long', is10 = range==='10y';
+  const fullSer = is10 ? series10For(a.skey) : (SER[a.skey]||[]);
+  const sub = (isLong || is10) ? (isLong ? (SL[a.skey]||fullSer) : fullSer) : fullSer.slice(-range);
+  const isDaily = sub.length > 1500 || (!is10 && !isLong);
+  const lines = (!isLong && isDaily) ? [{color:'#2456d6', values:ma250Arr(sub)}] : [];
+  const vals = sub.map(r=>r[1]), vmin=Math.min(...vals), vmax=Math.max(...vals), vspan=(vmax-vmin)||vmax*0.1||1;
+  let refs;
+  if(is10){
+    const sv = vals.slice().sort((x,y)=>x-y), qq = p=>sv[Math.min(sv.length-1, Math.floor(sv.length*p))];
+    refs = [{v:qq(.25), color:'#1a8754', tag:`10年25% ${fmt(qq(.25),0)}`, includeMinMax:false},
+            {v:qq(.5), color:'#8a93a3', tag:`10年中位 ${fmt(qq(.5),0)}`, includeMinMax:false},
+            {v:qq(.75), color:'#c0392b', tag:`10年75% ${fmt(qq(.75),0)}`, includeMinMax:false}];
+  } else {
+    refs = a.tiers.filter(t=>t.idxPrice>=vmin-vspan*0.45 && t.idxPrice<=vmax+vspan*0.45)
+      .map(t=>({v:t.idxPrice, color:'#0d7a68', tag:`参考 ${fmt(t.idxPrice, a.cur<20?3:2)}`}));
+  }
+  const ranges = a.isMetal ? [[60,'近3月'],[250,'近1年'],[1250,'近5年'],['10y','近10年'],['long','近20年']] : [[60,'近3月'],[250,'近1年'],[750,'近3年'],[1250,'近5年'],['10y','近10年']];
+  const t10m = getTenStats(a);
+
+  let strat = '';
+  if(!a.isMetal){
+    const sc = assetScore(a).score;
+    if(sc<20) strat = `综合便宜分 <b>${sc}</b>（便宜区）：历史估值/价格位置已偏低，可考虑<b>现价先安排首笔</b>，剩余资金按回调档分批，不必死等最低价。`;
+    else if(sc<35) strat = `综合便宜分 <b>${sc}</b>（偏低）：适合小额首笔或定投，同时挂好三档回调参考位，跌到再加大笔。`;
+    else if(sc<60) strat = `综合便宜分 <b>${sc}</b>（中性）：不算明显便宜，新资金以定投/持有为主，若买入可参考下方三档分批位而非一次满仓。`;
+    else strat = `综合便宜分 <b>${sc}</b>（偏高）：当前不属于便宜区，不建议新资金重仓追入；如特别看好可用小额定投，或等回调参考位。`;
+  } else if(a.isMetal==='gold') {
+    strat = `黄金当前较 1 年高点回撤 <b>${a.ddHigh}%</b>，跌破 MA250 年线（${fmt(a.ma250,1)}）。下方已触发的档位代表“按回撤规则已到位”，剩余未触发档为更极端的左侧参考；稳健者也可等价格重新站回年线再考虑右侧加仓。`;
+  } else {
+    strat = `白银当前金银比偏高（白银相对黄金便宜），但绝对价格仍处近 5 年 ${a.pricePct5y}% 分位。下面三档是按近 5 年价格分位算出的左侧参考位，距离现价较远，说明当前不算绝对便宜，只适合小仓位参与。`;
+  }
+  const isQdii = ['513100','513500','513050','159920','513130','513880','513030'].includes(a.etfCode);
+  const warnHtml = (a.isMetal==='silver'||isQdii)
+    ? `<div class="warnbox">注意：${a.isMetal==='silver'?'白银 LOF 跟踪国内白银期货，场内常因情绪出现高溢价。':'这是跨境 QDII ETF，场内价格可能因外汇额度限购高于真实净值。'} 当前场内价 <b>¥${fmt(a.etfPrice,3)}</b>。买前请先查最新单位净值并测溢价率：<button class="btn sm ghost" id="mGoPrem">带入场内价测溢价 →</button></div>` : '';
+
+  const tiersRows = a.tiers.map(t=>{
+    const dist = t.hit ? `<span class="pill p-good">已触发 · 现价更低</span>` : `<span class="dn">较现价再跌 ${Math.abs(t.awayPct)}%</span>`;
+    return `<tr><td>${esc(t.label)}<br><small>分配权重 ${t.wt}%</small></td><td>${fmt(t.idxPrice, a.cur<20?3:2)}</td><td><b>¥${fmt(t.etfPrice,3)}</b></td><td>${dist}</td></tr>`;
+  }).join('');
+
+  $('mBody').innerHTML = `
+    <h2 style="margin:0 0 4px;font-size:21px">${esc(a.name)} <span class="pill p-${assetScore(a).tone}" style="font-size:12px;vertical-align:3px">${esc(assetScore(a).label)}</span></h2>
+    <div class="mute" style="font-size:13px">对应可交易标的：<b>${a.etfCode} ${esc(a.etfName)}</b> · 场内现价 <b>¥${fmt(a.etfPrice,3)}</b>（${esc(a.etfDate)} 数据）</div>
+
+    <div class="m2" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:12px 0">
+      <div><span>PE / 分位</span><b>${a.pe?fmt(a.pe,2):'—'} / ${a.pePct!=null?a.pePct+'%':'—'}</b></div>
+      <div><span>PB / 分位</span><b>${a.pb?fmt(a.pb,2):'—'} / ${a.pbPct!=null?a.pbPct+'%':'—'}</b></div>
+      <div><span>股息率</span><b>${a.div!=null?a.div+'%':'—'}</b></div>
+      <div><span>近5年价格分位</span><b>${a.pricePct5y}%</b></div>
+      <div><span>距1年高点</span><b class="dn">${a.ddHigh}%</b></div>
+      <div><span>MA250 年线</span><b>${fmt(a.ma250,2)}</b></div>
+      <div><span>近5年最大回撤</span><b class="dn">${a.mdd5y}%</b></div>
+      <div><span>年化波动率(近1年)</span><b>${a.vol!=null?a.vol+'%':'—'}</b></div>
+      <div><span>近10年价格分位</span><b>${t10m.pricePct10y!=null?t10m.pricePct10y+'%':'—'}</b></div>
+      <div><span>近10年最大回撤</span><b class="dn">${t10m.mdd10y!=null?t10m.mdd10y+'%':'—'}</b></div>
+    </div>
+    ${warnHtml}
+    <div class="infobox" style="margin:8px 0">${strat}<br><span class="mute" style="font-size:12.5px">${esc(a.note)}</span></div>
+
+    <div class="row" style="margin-top:10px"><h3 style="margin:0">历史走势与三档参考线</h3>
+      <div class="chips" style="margin:0">${ranges.map(([r,lb])=>`<button class="chip${String(range)===String(r)?' on':''}" data-r="${r}">${lb}</button>`).join('')}</div>
+    </div>
+    <div id="aChart"></div>
+    <small>${is10?(lines.length?'蓝色虚线为 MA250 年线；':'')+'绿/灰/红虚线为该 10 年区间 25%/50%/75% 分位价位':(lines.length?'蓝色虚线为 MA250 年线；':'')+'绿色虚线为当前可视范围内可见的分档参考价（见下表）'}</small>
+
+    <h3 style="margin-top:16px">三档参考买点（非保证成交或见底价位）</h3>
+    <div class="scroll"><table>
+      <tr><th>参考档位</th><th>对应指数/现货</th><th>ETF 参考价</th><th>与现价关系</th></tr>
+      ${tiersRows}
+    </table></div>
+    <small>“已触发”表示现价已低于该参考位（按该分位标准已属于便宜区域）。若直接把高于现价的数字拿去挂限价买单会立即成交，请先理解含义再操作。</small>
+
+    <section class="card" style="background:var(--card2);box-shadow:none;margin-top:14px">
+      <div class="row">
+        <h3 style="margin:0">分批金额与份额测算（场内 100 份整数倍）</h3>
+        <label style="margin:0;font-size:12.5px">计划总资金（元） <input id="mCap" type="number" style="width:120px" value="${cap}"></label>
+      </div>
+      <label style="font-size:12.5px"><input type="checkbox" id="mFirst" ${first?'checked':''}> 包含“现价首笔 30%”（适合便宜区或希望立即起步的策略；不勾则全部资金按三档分配）</label>
+      <div class="scroll"><table id="mPlanTable"></table></div>
+      <p id="mPlanSum" class="mute" style="font-size:12.5px;margin:6px 0"></p>
+      <button class="btn sm" id="mCopy">复制这份参考清单</button>
+      <span id="copyTip" style="font-size:12px;color:var(--good-ink);margin-left:8px"></span>
+    </section>
+  `;
+
+  function drawP(){
+    const p = calcPlan(a, +$('mCap').value||0, $('mFirst').checked);
+    let h = '<tr><th>批次</th><th>参考单价</th><th>分配预算</th><th>约买份额</th><th>预计金额</th></tr>';
+    if($('mFirst').checked) h += `<tr><td>现价首笔</td><td>¥${fmt(a.etfPrice,3)}</td><td>¥${fmt(p.firstBudget,0)}</td><td>${p.firstShares} 份</td><td>¥${fmt(p.firstMoney,0)}</td></tr>`;
+    h += p.rows.map(r=>`<tr><td>${esc(r.label)}</td><td>¥${fmt(r.etfPrice,3)}</td><td>¥${fmt(r.budget,0)}</td><td>${r.shares} 份</td><td>¥${fmt(r.cost,0)}</td></tr>`).join('');
+    $('mPlanTable').innerHTML = h;
+    $('mPlanSum').innerHTML = `若各批全部按参考价成交：共约 <b>${p.totShares} 份</b>，投入约 <b>¥${fmt(p.totCost,0)}</b>，平均成本约 <b>¥${fmt(p.avg,4)}</b>；若随后遭遇类似近 5 年最大回撤（${a.mdd5y}%），账面可能一度浮亏约 <b class="dn">¥${fmt(Math.abs(p.avgLoss),0)}</b>（未计费用与现金部分收益）。`;
+  }
+  $('mCap').oninput = ()=>{ aModalState.cap=+$('mCap').value||0; store.set('planCap', aModalState.cap); drawP(); };
+  $('mFirst').onchange = ()=>{ aModalState.first=$('mFirst').checked; drawP(); };
+  drawP();
+
+  $('mCopy').onclick = async ()=>{
+    const p = calcPlan(a, +$('mCap').value||0, $('mFirst').checked);
+    const lines = [`${a.name} 分批参考清单（${a.etfCode} ${a.etfName}）`, `当前场内价：${fmt(a.etfPrice,3)} 元`];
+    if($('mFirst').checked) lines.push(`现价首笔：约 ${p.firstShares} 份，预算 ${p.firstBudget} 元`);
+    p.rows.forEach(r=>lines.push(`${r.label}：参考价 ${r.etfPrice.toFixed(3)} 元，约 ${r.shares} 份，预算 ${r.budget} 元`));
