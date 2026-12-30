@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""入口：抓取创业板/红利轮动指标 + 扩展模块，写入 data.js；CI 下组装 index.html 并加入暂存区。只用标准库。"""
+"""入口：抓取创业板/红利轮动指标 + 扩展模块，写入 data.js；CI 下组装 index.html 并加入暂存区。只用标准库。版本：双账户 v1"""
 import json, os, sys, pathlib, subprocess, datetime as dt, urllib.request
 from cna_http import csindex_years
 from cna_extra import build_extra
