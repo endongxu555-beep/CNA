@@ -1,0 +1,152 @@
+      for(const s2 of slots) if(s2.a >= 0){ held.add(s2.a); if(isHealth[s2.a]) nh++; }
+      for(const [a, fr, px] of sells){
+        const si = slots.findIndex(s2 => s2.a === a);
+        if(si < 0) continue;
+        const pos = slots[si], pnl = px / pos.px - 1;
+        cash += pos.fr * px * (1 - FEE);
+        closed.push({asset: POOL[a].id, buyDate: pos.dt, sellDate: ds[i], pnl});
+        events.push({date: ds[i], side: 'sell', asset: POOL[a].id, pnl});
+        slots[si] = {a: -1, fr: 0, px: 0, dt: '', val: 0};
+        held.delete(a); if(isHealth[a]) nh--;
+      }
+      for(const a of buys){
+        if(held.has(a) || (isHealth[a] && nh >= maxHealth)) continue;
+        let si = slots.findIndex(s2 => s2.a < 0);
+        if(si < 0) break;
+        const frac = Math.min(cash / N, 1);
+        if(frac <= 0.005) continue;
+        cash -= frac * (1 + FEE);
+        const px = priceOf(i, a);
+        slots[si] = {a, fr: frac, px, dt: ds[i], val: frac * px};
+        held.add(a); if(isHealth[a]) nh++;
+        events.push({date: ds[i], side: 'buy', asset: POOL[a].id, pct: lastPcts[a]});
+      }
+    }
+    cash *= growth;
+    const vals = slots.map(s2 => s2.a < 0 ? 0 : s2.fr * priceOf(i, s2.a));
+    curve.push(vals.reduce((x, y) => x + y, 0) + cash);
+    if(i % 21 === 0 || i === n - 1){
+      cashShareSum += curve.length ? cash / curve[curve.length - 1] : 0; cashShareN++;
+    }
+    // 收盘后记录次日计划用的分位与信号
+    lastPcts = P[i].map(v => v == null ? -1 : v);
+  }
+  // 期末快照（收盘后持仓 + 次日开盘前信号预判：若明日收盘触发，则需执行的调仓）
+  const iEnd = n - 1, cashNow = (() => {
+    const lastTotal = curve[curve.length - 1];
+    return lastTotal - slots.reduce((s, x) => s + x.val, 0);
+  })();
+  // 用期末净值回推 cash 权重
+  const cashFrac = Math.max(0, Math.min(1, cashShareLast(slots, curve)));
+  const snap = slots.map(s2 => {
+    if(s2.a < 0) return {cash: true, pct: null};
+    const p = POOL_ITEMS[s2.a].pct5[iEnd];
+    return {cash: false, a: s2.a, id: POOL[s2.a].id, name: POOL_ITEMS[s2.a].name, group: POOL_ITEMS[s2.a].group,
+            buyDate: s2.dt, pnl: priceOf(iEnd, s2.a) / s2.px - 1, holdDays: iEnd - lowerBound(ds, s2.dt),
+            pct: p, sellIn: p >= sellPct ? 0 : sellPct - p};
+  });
+  // 次日计划（按 iEnd 收盘信号推演，若明日收盘仍维持当前分位）
+  let nhEnd = 0, heldEnd = new Set();
+  for(const s2 of slots) if(s2.a >= 0){ heldEnd.add(s2.a); if(isHealth[s2.a]) nhEnd++; }
+  const pEnd = POOL_ITEMS.map(it => it.pct5[iEnd]);
+  const plan = [];
+  slots.forEach((s2, idx) => {
+    if(s2.a >= 0 && pEnd[s2.a] != null && pEnd[s2.a] >= sellPct){
+      plan.push({side: '卖出', slot: idx + 1, id: POOL[s2.a].id, name: POOL_ITEMS[s2.a].name,
+                 reason: '5年分位 ' + pEnd[s2.a].toFixed(1) + '% ≥ 卖线 ' + sellPct + '%', pnl: s2.pnl !== undefined ? priceOf(iEnd, s2.a) / s2.px - 1 : 0});
+    }
+  });
+  const soldA = new Set(plan.map(x => POOL_ITEMS.findIndex(it => it.id === x.id)));
+  const nhAfter = nhEnd - [...soldA].filter(a => isHealth[a]).length;
+  let freeN = slots.filter(s2 => s2.a < 0).length + plan.length;
+  const cand = [];
+  POOL_ITEMS.forEach((it, a) => {
+    const p = pEnd[a];
+    if(p == null || p >= buyPct || heldEnd.has(a) || soldA.has(a)) return;
+    cand.push([p, a]);
+  });
+  cand.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  for(const [p, a] of cand){
+    if(freeN <= 0) break;
+    if(isHealth[a] && nhAfter + 1 > maxHealth) continue;
+    plan.push({side: '买入', id: POOL[a].id, name: POOL[a].name,
+               reason: '5年分位 ' + p.toFixed(1) + '% < 买线 ' + buyPct + '%' + (isHealth[a] ? '（医药消费链占 1 槽）' : '')});
+    if(isHealth[a]) nhAfter++;
+    freeN--;
+  }
+  return {curve, cashShare: cashShareN ? cashShareSum / cashShareN : 0, closed, events, snap,
+          cashFrac, nextPlan: plan};
+}
+function cashShareLast(slots, curve){
+  const invested = slots.reduce((s, x) => s + x.val, 0);
+  const total = curve[curve.length - 1] || 1;
+  return Math.max(0, 1 - invested / total);
+}
+function normSlice(curve, ds, startISO, endISO){
+  const a = lowerBound(ds, startISO), b = Math.min(upperBound(ds, endISO) - 1, curve.length - 1);
+  if(b <= a || a < 0 || a >= curve.length) return {dates: [], values: []};
+  const base = curve[a];
+  return {dates: ds.slice(a, b + 1), values: curve.slice(a, b + 1).map(v => v / base)};
+}
+function blendMonthlyCurve(rotNorm, hlvNorm, wBase, dates){
+  // 月初将权重恢复为 wBase 底仓 / (1-wBase) 轮动，月内随各自净值漂移
+  const out = [wBase + (1 - wBase)];
+  let bw = wBase, rw = 1 - wBase;
+  for(let i = 1; i < dates.length; i++){
+    const prevM = dates[i - 1].slice(0, 7), curM = dates[i].slice(0, 7);
+    if(curM !== prevM){ bw = wBase; rw = 1 - wBase; }
+    bw *= hlvNorm.values[i] / hlvNorm.values[i - 1];
+    rw *= rotNorm.values[i] / rotNorm.values[i - 1];
+    out.push(bw + rw);
+  }
+  return {dates: dates.slice(), values: out};
+}
+// 主研究入口：一次性算 3/5/10 年三条曲线（曲线从历史连续模拟切片，切换区间不改变持仓状态）
+function runDualStudy(params, yearsBack){
+  const buyPct = params.buyPct, sellPct = params.sellPct, maxHealth = params.maxHealth;
+  const full = simRotation(buyPct, sellPct, maxHealth, params.cashRate);
+  const endISO = POOL_DATES[POOL_DATES.length - 1];
+  const startISO = subYearsISO(endISO, yearsBack);
+  const a = lowerBound(POOL_DATES, startISO);
+  const rotS = normSlice(full.curve, POOL_DATES, startISO, endISO);
+  const hlvS = normSlice(POOL_FULL_HLV_TR, POOL_DATES, startISO, endISO);
+  const csiS = normSlice(POOL_FULL_CSI_TR, POOL_DATES, startISO, endISO);
+  // 纯轮动现金占比重算（近似用组合现金均值）
+  const blend = blendMonthlyCurve(rotS, hlvS, params.baseWeight, rotS.dates);
+  const dates = rotS.dates;
+  const metrics = [
+    {key: 'blend', name: '底仓+轮动组合（' + Math.round(params.baseWeight * 100) + '%红利低波 + ' + Math.round((1 - params.baseWeight) * 100) + '%轮动）', short: '组合', color: '#d97706', m: calcMetrics(blend.values, dates)},
+    {key: 'rot', name: '纯4槽便宜轮动（对照）', short: '纯轮动', color: '#2563eb', m: calcMetrics(rotS.values, dates)},
+    {key: 'hlv', name: '红利低波全收益 H20269（基准）', short: '红利低波', color: '#16a34a', m: calcMetrics(hlvS.values, dates)},
+    {key: 'csi', name: '沪深300全收益 H00300（参考）', short: '沪深300', color: '#64748b', m: calcMetrics(csiS.values, dates)},
+  ];
+  // 分年度收益（按日历年，最后一年为年初至今）
+  const yearly = [];
+  let prevLast = null;
+  const yearSet = [...new Set(dates.map(d => d.slice(0, 4)))];
+  for(const y of yearSet){
+    const idxs = [];
+    for(let i = 0; i < dates.length; i++) if(dates[i].startsWith(y)) idxs.push(i);
+    if(!idxs.length) continue;
+    const baseIdx = prevLast == null ? idxs[0] : prevLast;
+    prevLast = idxs[idxs.length - 1];
+    yearly.push({year: y + (y === yearSet[yearSet.length - 1] && Number(y) === Number(endISO.slice(0, 4)) ? ' YTD' : ''), partial: Number(y) === Number(endISO.slice(0, 4)),
+      rets: [blend, rotS, hlvS, csiS].map(s => s.values[idxs[idxs.length - 1]] / s.values[baseIdx] - 1)});
+  }
+  return {dates, series: {blend, rot: rotS, hlv: hlvS, csi: csiS}, metrics, yearly, sim: full, rotCurveFull: full.curve};
+}
+function series10For(skey){
+  const S10 = (D.series10 && D.series10[skey]) || null;
+  if(S10 && S10.length > 100){
+    const ds = S10.map(r => r[0]), vs = S10.map(r => r[1]);
+    return {dates: ds, closes: vs, weekly: true};
+  }
+  return null;
+}
+
+/* ===== 双账户页面交互 ===== */
+const DUAL_DEFAULT = {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 0.5, cashRate: 0.02};
+let dualParams = Object.assign({}, DUAL_DEFAULT, store.get('dualParamsV1', {}));
+let dualYears = store.get('dualYearsV1', 10);
+let dualStudyCache = null, dualStudyKey = '';
+const dualLegend = store.get('dualLegendV1', {blend: true, rot: true, hlv: true, csi: false});
