@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>全球资产概览与轮动买点工作台</title>
+<title>全球资产概览与双账户轮动工作台</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%232456d6'/%3E%3Cpath d='M12 44 L26 30 L36 37 L52 18' stroke='white' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -104,6 +104,22 @@ li{margin:3px 0}
 details.panel{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--card2)}
 details.panel summary{cursor:pointer;font-weight:600;font-size:13.5px}
 footer small{display:block;line-height:1.8}
+.nowrap th,.nowrap td{white-space:nowrap}
+.grid.dgrid{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+@media(max-width:560px){.grid.dgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.dgrid .kcard{padding:11px 11px}.slotcard{padding:10px}}
+.legrow{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 4px}
+.legbtn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:5px 10px;font-size:12.5px;cursor:pointer;color:var(--ink);transition:opacity .15s,border-color .15s}
+.legbtn i{width:14px;height:3px;border-radius:2px;display:inline-block}
+.legbtn.off{opacity:.4}
+.legbtn:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible,[tabindex="0"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pcttrack{position:relative;height:8px;background:linear-gradient(90deg,#cdebe2,#f3e9c6,#f6d5d0);border-radius:5px;margin:7px 0 4px;min-width:90px}
+.pcttrack b{position:absolute;top:-3px;width:4px;height:14px;border-radius:2px;background:#17202e;box-shadow:0 0 0 1.5px #fff;transform:translateX(-2px)}
+.pcttrack s{position:absolute;top:-3px;width:1px;height:14px;background:#5b6577;opacity:.75}
+.slotcard{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}
+.tbltag{font-size:11px;padding:1px 6px;border-radius:4px;background:var(--accent-bg);color:var(--blue-ink);margin-left:4px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
 </style>
 </head>
 <body>
@@ -111,7 +127,7 @@ footer small{display:block;line-height:1.8}
   <div class="topin">
     <div class="trow">
       <div>
-        <div class="brand">全球资产概览与轮动买点工作台</div>
+        <div class="brand">全球资产概览与双账户轮动工作台</div>
         <div class="meta" id="topmeta">正在读取数据…</div>
       </div>
       <div class="row">
@@ -122,6 +138,7 @@ footer small{display:block;line-height:1.8}
     <nav class="nav" id="mainNav">
       <button data-v="overview" class="on" title="全球大盘、贵金属与概览">概览</button>
       <button data-v="cheap" title="便宜资产与参考买点">便宜资产</button>
+      <button data-v="dual" title="红利低波底仓与便宜轮动增强组合">双账户</button>
       <button data-v="rotation" title="创业板×红利轮动策略">轮动策略</button>
       <button data-v="tools" title="投资指导与计算工具">投资计算</button>
     </nav>
@@ -131,6 +148,7 @@ footer small{display:block;line-height:1.8}
 <main>
 <div class="view" id="v-overview">
   <div class="grid g3" id="kpiRow" style="margin-bottom:6px"></div>
+  <div id="dualBanner"></div>
 
   <h2>全球大盘表现 <span class="sub">点击任意卡片查看大图、区间涨跌与对应 ETF 参考买点（A股/港股按最近收盘，美股按美东收盘）</span></h2>
   <div class="chips" id="ovChips">
@@ -164,6 +182,7 @@ footer small{display:block;line-height:1.8}
 <div class="view" id="v-cheap" hidden>
   <div class="infobox">
     <b>怎么用这一页：</b>“便宜”不等于马上涨，也不等于不会继续跌。权益类默认把 <b>PE 分位 50% + PB 分位 20% + 近 5 年价格分位 30%</b> 合成一个“便宜分”（0–100，<b>分数越低越便宜</b>；证券/银行等强周期行业默认以 PB 为主）。你可以点下面“调整便宜分权重”改成自己的偏好。每张卡片里的参考买点由真实历史行情计算，可直接打开测算份额。
+    <div style="margin-top:8px">想看「低买高卖轮动」的纪律模拟（非估值分批）？去 <button class="btn sm ghost" onclick="switchView('dual')">双账户模拟盘 →</button></div>
   </div>
   <section class="card">
     <div class="row">
@@ -173,6 +192,7 @@ footer small{display:block;line-height:1.8}
         <option value="pePct">排序：PE 分位（低到高）</option>
         <option value="pbPct">排序：PB 分位（低到高）</option>
         <option value="pricePct5y">排序：近5年价格分位（低到高）</option>
+        <option value="pricePct10y">排序：近10年价格分位（低到高）</option>
         <option value="ddHigh">排序：距1年高点回撤（深到浅）</option>
       </select>
     </div>
@@ -211,6 +231,89 @@ footer small{display:block;line-height:1.8}
       <li><b>黄金三档价</b>：按近 1 年最高收盘价回撤 <b>20% / 30% / 40%</b> 计算。近 20 年伦敦金最大回撤约 45%（2008、2011–2015 都出现过 30%–45% 回撤），所以设了 40% 这一极端档。右侧思路可看年线（MA250）重新站稳后再行动。</li>
       <li><b>白银三档价</b>：取近 5 年价格 <b>40% / 25% / 10% 分位</b>（白银波动远大于黄金，且刚从暴涨高点暴跌，用高点回撤容易失真）。同时参考金银比分位。161226 是跟踪白银期货的 LOF，<b>场内价格可能大幅高于净值（溢价）</b>，买前务必用「投资计算 → 溢价率速算」自查。</li>
       <li><b>历史分位不代表未来</b>：成分股盈利会增长或衰退、指数编制规则会调整，过去 5 年的便宜价位以后未必还会到；若市场中枢抬升，死等最低档可能一直踏空——这也是为什么要分批和首笔策略一起看。</li>
+    </ul>
+  </section>
+</div>
+
+<div class="view" id="v-dual" hidden>
+  <div class="infobox" style="margin-top:0">
+    <b>这个模块在做什么：</b>把你的设想拆成两个账户——<b>底仓</b>长期拿红利低波全收益（吃分红与慢牛趋势），<b>增强仓</b>分 4 个槽位在 12 个 A 股指数里做「跌到 5 年价格分位低位才买、涨回中位附近才卖」的轮动（不够便宜就持币）。下面所有参数都可以拖动，<b>近 10 年回测、当前模拟持仓与明日调仓计划会实时重算</b>。
+  </div>
+  <div class="grid dgrid" id="dualKpis" style="margin-top:10px"></div>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">策略参数实验台（改动即时重算）</h3><button class="tbtn" id="dualResetBtn">恢复推荐默认</button></div>
+    <div class="chips" id="dualPresets" style="margin-top:8px">
+      <button class="chip" data-preset="rec">推荐：20买50卖 · 限2槽 · 50%底仓</button>
+      <button class="chip" data-preset="pure">纯轮动：0%底仓</button>
+      <button class="chip" data-preset="strict">严格低买：15买50卖</button>
+      <button class="chip" data-preset="hlv">对照：100%红利低波</button>
+    </div>
+    <div class="grid g3" style="margin-top:6px">
+      <label style="margin:0">买入线：5年价格分位 &lt; <b id="dBuyV">20</b>%<input id="dBuy" type="range" min="10" max="30" step="1" value="20" style="width:100%"><small>越低越苛刻。15%会漏掉浅坑快钱，放宽到30%回撤明显变大</small></label>
+      <label style="margin:0">卖出线：5年价格分位 ≥ <b id="dSellV">50</b>%<input id="dSell" type="range" min="35" max="65" step="1" value="50" style="width:100%"><small>涨回历史中间区域卖，比死等固定涨幅更少锁死槽位</small></label>
+      <label style="margin:0">红利低波底仓比例：<b id="dBaseV">50</b>%<input id="dBase" type="range" min="0" max="100" step="5" value="50" style="width:100%"><small>剩余比例给下方 4 个轮动槽位，按月再平衡</small></label>
+    </div>
+    <div class="row" style="justify-content:flex-start;gap:20px;flex-wrap:wrap;margin-top:12px">
+      <div class="row" style="gap:8px"><span style="font-size:13px">医药/医疗/消费链最多同时占槽：</span><span class="chips" id="dHealthChips" style="margin:0">
+        <button class="chip" data-h="1">1槽</button><button class="chip on" data-h="2">2槽（防扎堆）</button><button class="chip" data-h="3">3槽</button><button class="chip" data-h="4">不限</button>
+      </span></div>
+      <label style="display:flex;align-items:center;gap:6px;margin:0">闲置现金年化 <input id="dCash" type="number" min="0" max="6" step="0.5" value="2" style="width:72px"> %</label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">历史模拟净值对比（所选区间起点 = 1.00）</h3>
+      <div class="chips" id="dualRangeChips" style="margin:0">
+        <button class="chip" data-y="3">近3年</button><button class="chip" data-y="5">近5年</button><button class="chip on" data-y="10">近10年</button>
+      </div>
+    </div>
+    <div id="dualChartWrap"></div>
+    <div class="scroll"><table id="dualMetricsTbl" class="nowrap"></table></div>
+    <div class="row" style="margin-top:8px;align-items:flex-start"><small id="dualTradeSum" style="flex:1;min-width:220px"></small><small id="dualRangeDates"></small></div>
+    <details class="panel" style="margin-top:10px"><summary>展开看逐年收益对比</summary><div class="scroll"><table id="dualYearlyTbl" class="nowrap"></table></div></details>
+  </section>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">当前模拟 4 槽持仓与下一交易日计划</h3><button class="btn sm ghost" id="copyPlanBtn">复制调仓计划</button></div>
+    <div class="infobox" id="dualNextPlan" style="margin:10px 0"></div>
+    <div class="grid dgrid" id="dualSlots"></div>
+    <small style="display:block;margin-top:8px">纸面模拟口径：4 个槽位初始各占 1/4 资金，信号在收盘确认、下一交易日收盘成交，单边手续费万 5，同一资产最多占 1 槽。模拟自 2016 年 3 月连续跑至今（与回测曲线同源），用来检验纪律本身，不是你的真实账户。</small>
+  </section>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">观察池 12 指数买卖信号灯</h3><span class="mute" id="poolSigDate" style="font-size:12px"></span></div>
+    <div class="chips" id="poolFilterChips">
+      <button class="chip on" data-pf="all">全部（按5年分位从低到高）</button>
+      <button class="chip" data-pf="buy">只看买入线以下</button>
+      <button class="chip" data-pf="宽基">宽基</button>
+      <button class="chip" data-pf="红利金融">红利金融</button>
+      <button class="chip" data-pf="医药消费链">医药消费链</button>
+    </div>
+    <div class="scroll"><table id="poolSignalTbl" class="nowrap"></table></div>
+    <small>参考价按「ETF 现价 × 分位点位 ÷ 指数现价」折算，未计分红与跟踪误差；进度条上两条细线分别是当前买入线与卖出线。点「10年图」直接看该指数近 10 年日线与分位带，点「测算」算分批份额。</small>
+  </section>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">近 10 年价格走势与分位带</h3>
+      <div class="chips" id="poolRangeChips" style="margin:0">
+        <button class="chip" data-pr="250">近1年</button><button class="chip" data-pr="750">近3年</button><button class="chip" data-pr="1250">近5年</button><button class="chip on" data-pr="10y">近10年</button>
+      </div>
+    </div>
+    <div class="chips" id="poolAssetChips"></div>
+    <div class="m2" id="poolPriceStats" style="grid-template-columns:repeat(auto-fit,minmax(155px,1fr));margin:10px 0"></div>
+    <div id="poolPriceChart"></div>
+    <small>绿色 / 灰色 / 红色虚线分别为当前所选区间 25% / 50% / 75% 分位价位；近3年、近5年、近10年视图附蓝色 MA250 年线虚线。鼠标（或手指）在图上滑动可查看任意日期点位。</small>
+  </section>
+
+  <section class="card">
+    <h3>必须知道的局限（亏钱往往不是因为规则不好，而是拿不住）</h3>
+    <ul>
+      <li><b>底仓与轮动赚的是不同的钱</b>：两者日收益相关性约 0.5。红利风格长牛年份（如 2021–2025）纯轮动会明显跑输红利低波；成长/估值修复年份（如 2019–2020）轮动可能大幅反超。搭在一起主要价值是削峰填谷、缩短回本时间，而非保证每年跑赢。</li>
+      <li><b>“医药消费限 2 槽”有样本内偏乐观成分</b>：这条约束是复盘 2025–2026 年回撤成因后加上的，虽然“别把 4 个槽全押在同一产业链”逻辑上合理，但回测改善幅度不能当成未来保证，建议先用模拟盘跟踪几个月。</li>
+      <li><b>分红口径差异</b>：轮动买卖收益用<b>价格指数</b>计算（未计持仓期间分红，略低估轮动收益）；红利低波底仓和沪深300对照分别用<b>全收益指数 H20269、H00300</b>（含分红再投资）。</li>
+      <li><b>历史回测不等于未来</b>：参数在 15%–25% 买入、45%–50% 卖出邻域表现较平坦，但依然是历史数据挑出来的。观察池未纳入黄金、纳指等长趋势资产——它们的长期价格中枢不断上移，不适合套用 5 年价格分位 20/50 规则。</li>
+      <li><b>本页非持牌投资顾问意见</b>，所有模拟盘持仓与计划仅为量化规则演示，不构成投资建议，实盘买卖与仓位由你自己决定。</li>
     </ul>
   </section>
 </div>
@@ -324,7 +427,7 @@ footer small{display:block;line-height:1.8}
 </div>
 
 <footer>
-  <small>数据来源：中证指数官网（H30269）、腾讯行情（A股/港股/美股指数与场内 ETF）、新浪财经（伦敦金 XAU / 伦敦银 XAG 现货）、蛋卷基金公开估值接口（PE/PB/股息率及分位，分位统计窗口以其官网口径为准）。自动更新：工作日北京时间 17:30、21:30（修改代码文件也会自动运行）。轮动信号与历史回测截至 2026-12-25，含分红回测基于指数全收益，未扣 ETF 管理费、佣金与跟踪误差。<b>本页按专业投顾思路整理，提供依据与测算，不替你做决定，并非持牌投资顾问意见，不构成投资建议。</b></small>
+  <small>数据来源：中证指数官网（红利低波 H30269 / 全收益 H20269、沪深300全收益 H00300 及中证行业指数）、腾讯行情（A股/港股/美股指数与场内 ETF，含 10 年日线/周线）、新浪财经（伦敦金 XAU / 伦敦银 XAG 现货）、蛋卷基金公开估值接口（PE/PB/股息率及分位，分位统计窗口以其官网口径为准）。自动更新：工作日北京时间 17:30、21:30（修改代码文件也会自动运行）。创业板×红利轮动回测截至 2026-12-25；「双账户」回测与 10 年价格区间随每次抓取自动滚动更新，未扣 ETF 管理费与跟踪误差。<b>本页按专业投顾思路整理，提供依据与测算，不替你做决定，并非持牌投资顾问意见，不构成投资建议。</b></small>
 </footer>
 </main>
 
@@ -339,7 +442,7 @@ footer small{display:block;line-height:1.8}
 (function(){
 'use strict';
 const D = window.DATA || {};
-const SER = D.series || {}, SL = D.seriesLong || {};
+const SER = D.series || {}, SL = D.seriesLong || {}, SL10 = D.series10 || {};
 const ASSETS = D.assets || [];
 const $ = id => document.getElementById(id);
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -358,7 +461,7 @@ $('themeBtn').onclick = ()=>setTheme(document.documentElement.dataset.theme==='d
 
 let currentView = 'overview';
 function switchView(v, pushHash=true){
-  if(!['overview','cheap','rotation','tools'].includes(v)) v='overview';
+  if(!['overview','cheap','dual','rotation','tools'].includes(v)) v='overview';
   currentView = v;
   document.querySelectorAll('.view').forEach(el=>el.hidden = el.id!=='v-'+v);
   document.querySelectorAll('#mainNav button').forEach(b=>b.classList.toggle('on', b.dataset.v===v));
@@ -370,6 +473,7 @@ window.addEventListener('hashchange', ()=>switchView(location.hash.slice(1), fal
 window.switchView = switchView;
 window.setCat = setCat;
 
+function valsOf(arr){ return (arr||[]).map(r=>r[1]); }
 function drawChart(box, cfg){
   const a = cfg.data, n = a.length;
   if(!n){ box.innerHTML='<small>暂无走势数据</small>'; return; }
@@ -389,11 +493,18 @@ function drawChart(box, cfg){
     svg += `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/>`;
     svg += `<text x="${W-R+5}" y="${y+3.5}" font-size="10.5" fill="var(--mute)">${fy(v)}</text>`;
   }
-  (cfg.refs||[]).forEach(r=>{
+  const sortedRefs = (cfg.refs||[]).slice().sort((a,b)=>Y(a.v)-Y(b.v));
+  let lastLabelY = -999;
+  sortedRefs.forEach(r=>{
     const y = Y(r.v);
     if(y < T+2 || y > H-B-2) return;
     svg += `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="${r.color}" stroke-width="1.2" stroke-dasharray="5 4"/>`;
-    if(r.tag) svg += `<text x="${L+4}" y="${Math.max(T+10, y-5)}" font-size="10.5" font-weight="600" fill="${r.color}">${esc(r.tag)}</text>`;
+    if(r.tag){
+      let ty = Math.max(T+11, y-5, lastLabelY + 18);
+      if(ty > H-B-2) ty = lastLabelY + 18;
+      lastLabelY = ty;
+      svg += `<text x="${L+4}" y="${ty.toFixed(1)}" font-size="10.5" font-weight="600" fill="${r.color}">${esc(r.tag)}</text>`;
+    }
   });
   const pts = a.map((r,i)=>`${X(i).toFixed(1)},${Y(r[1]).toFixed(1)}`).join(' ');
   svg += `<polygon points="${L},${H-B} ${pts} ${X(n-1)},${H-B}" fill="var(--accent)" opacity="0.07"/>`;
@@ -522,6 +633,7 @@ function renderOverview(){
 
   renderGsr(gsrRange);
   $('topCheapGrid').innerHTML = assets.slice(0,6).map(({a})=>assetCardHTML(a)).join('');
+  renderDualBanner();
 }
 
 function renderGsr(range){
@@ -545,6 +657,7 @@ $('goAllCheap').onclick=()=>{switchView('cheap'); setCat('all');};
 let cheapCat='all', cheapSort='score', cheapQ='';
 function assetCardHTML(a){
   const s = assetScore(a);
+  const t10 = getTenStats(a);
   const peTxt = a.pePct!=null ? `${fmt(a.pe,2)}（${a.pePct}%）` : '无';
   const pbTxt = a.pbPct!=null ? `${fmt(a.pb,2)}（${a.pbPct}%）` : '无';
   const thirdLabel = a.isMetal ? '近5年价格分位' : '股息率';
@@ -560,6 +673,8 @@ function assetCardHTML(a){
       <div><span>PB（分位）</span><b>${pbTxt}</b></div>
       <div><span>${thirdLabel}</span><b>${thirdVal}</b></div>
       <div><span>距1年高点</span><b class="${a.ddHigh<-15?'dn':''}">${a.ddHigh}%</b></div>
+      <div><span>近10年价格分位</span><b>${t10.pricePct10y!=null?t10.pricePct10y+'%':'—'}</b></div>
+      <div><span>近10年最大回撤</span><b class="dn">${t10.mdd10y!=null?t10.mdd10y+'%':'—'}</b></div>
     </div>
     <div class="etfline row">
       <span><b>${a.etfCode}</b> ${esc(a.etfName)}</span>
@@ -577,7 +692,7 @@ function renderCheap(){
     const q = cheapQ.toLowerCase();
     list = list.filter(x=>x.a.name.toLowerCase().includes(q)||x.a.etfCode.includes(q)||x.a.etfName.toLowerCase().includes(q));
   }
-  const valOf = {score:x=>x.s.score==null?999:x.s.score, pePct:x=>x.a.pePct==null?999:x.a.pePct, pbPct:x=>x.a.pbPct==null?999:x.a.pbPct, pricePct5y:x=>x.a.pricePct5y, ddHigh:x=>x.a.ddHigh};
+  const valOf = {score:x=>x.s.score==null?999:x.s.score, pePct:x=>x.a.pePct==null?999:x.a.pePct, pbPct:x=>x.a.pbPct==null?999:x.a.pbPct, pricePct5y:x=>x.a.pricePct5y, pricePct10y:x=>getTenStats(x.a).pricePct10y==null?999:getTenStats(x.a).pricePct10y, ddHigh:x=>x.a.ddHigh};
   list.sort((x,y)=>valOf[cheapSort](x)-valOf[cheapSort](y));
   $('cheapCount').textContent = `共显示 ${list.length} 个资产（对应可交易场内 ETF / LOF 已标出，点击卡片看参考买点、份额测算与历史走势）。`;
   $('assetGrid').innerHTML = list.map(x=>assetCardHTML(x.a)).join('') || '<small>没有符合筛选条件的资产。</small>';
@@ -674,35 +789,42 @@ $('mask').addEventListener('click', e=>{ if(e.target===$('mask')) closeModal(); 
 document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeModal(); });
 
 let sModalState = null;
-function openSeriesModal(kind, key){
+function openSeriesModal(kind, key, presetRange){
   const pool = kind==='ov' ? (D.overview||[]) : (D.metalCards||[]);
   const m = pool.find(x=>x.key===key);
   if(!m) return;
-  sModalState = {kind, key, m, range: m.key==='gsr' ? 'long' : 250};
+  sModalState = {kind, key, m, range: presetRange || (m.key==='gsr' ? 'long' : 250)};
   renderSeriesModal();
   $('mask').classList.add('open'); document.body.style.overflow='hidden';
 }
 function renderSeriesModal(){
   const {m, range} = sModalState, key = m.key, isGsr = key==='gsr';
-  const isLong = range==='long';
-  const full = isLong ? (SL[key]||SER[m.skey]||[]) : (SER[m.skey]||[]);
-  const sub = isLong ? full : full.slice(-range);
+  const isLong = range==='long', is10 = range==='10y';
+  const full = is10 ? series10For(m.skey || ('ov_'+key)) : (isLong ? (SL[key]||SL[m.skey]||SER[m.skey]||[]) : (SER[m.skey]||[]));
+  const sub = (isLong || is10) ? full : full.slice(-range);
   const refs = [];
   if(isGsr && D.gsr){
     const gs=D.gsr;
     refs.push({v:gs.p25,color:'#1a8754',tag:`20年25%分位 ${gs.p25}`,includeMinMax:false},{v:gs.med,color:'#8a93a3',tag:`20年中位 ${gs.med}`,includeMinMax:false},{v:gs.p75,color:'#c0392b',tag:`20年75%分位 ${gs.p75}`,includeMinMax:false});
   }
   const lines=[];
-  if(key==='xau'){
+  if(key==='xau' && !isLong && !is10){
     const fullSer = SER[m.skey]||[];
     const ma = ma250Arr(fullSer);
     const offset = fullSer.length - sub.length;
     lines.push({color:'#2456d6', values:sub.map((_,i)=>ma[offset+i]??null)});
   }
+  if(is10){
+    const sv = valsOf(sub).slice().sort((a,b)=>a-b);
+    const qq = p => sv[Math.min(sv.length-1, Math.floor(sv.length*p))];
+    refs.push({v:qq(.25), color:'#1a8754', tag:`10年25%分位 ${fmt(qq(.25),1)}`, includeMinMax:false},
+              {v:qq(.5), color:'#8a93a3', tag:`10年中位 ${fmt(qq(.5),1)}`, includeMinMax:false},
+              {v:qq(.75), color:'#c0392b', tag:`10年75%分位 ${fmt(qq(.75),1)}`, includeMinMax:false});
+  }
   const vals = sub.map(r=>r[1]);
   const first=vals[0]||1, last=vals[vals.length-1]||0, chg=(last/first-1)*100;
   const hi=Math.max(...vals), lo=Math.min(...vals);
-  const ranges = key==='xau'||key==='xag'||isGsr ? [[60,'近3月'],[250,'近1年'],[1250,'近5年'],['long','近20年']] : [[60,'近3月'],[250,'近1年'],[750,'近3年'],[1250,'近5年']];
+  const ranges = key==='xau'||key==='xag'||isGsr ? [[60,'近3月'],[250,'近1年'],[1250,'近5年'],['10y','近10年'],['long','近20年']] : [[60,'近3月'],[250,'近1年'],[750,'近3年'],[1250,'近5年'],['10y','近10年']];
   const linkedId = OV_ASSET_MAP[key];
   $('mBody').innerHTML = `
     <h2 style="margin:0 0 4px;font-size:21px">${esc(m.name)}</h2>
@@ -718,12 +840,14 @@ function renderSeriesModal(){
     <div class="m2" style="margin-top:8px">
       <div><span>所选区间涨跌</span><b class="${chg>=0?'up':'dn'}">${chg>=0?'+':''}${chg.toFixed(1)}%</b></div>
       <div><span>区间最高 / 最低</span><b>${fmt(hi,2)} / ${fmt(lo,2)}</b></div>
+      <div><span>最新价处该区间分位</span><b>${pctOfValue(vals, last)}%</b></div>
+      <div><span>区间最大回撤</span><b class="dn">${mddOfVals(vals).toFixed(1)}%</b></div>
     </div>
     ${m.warn?`<div class="warnbox">${esc(m.warn)}</div>`:''}
     ${key==='gsr'&&D.gsr?`<div class="infobox" style="margin-top:10px">金银比当前 <b>${D.gsr.cur}</b>，处于近 20 年 <b>${D.gsr.pct20y}%</b> 分位（近 20 年 25%/50%/75%/90% 分位分别为 ${D.gsr.p25} / ${D.gsr.med} / ${D.gsr.p75} / ${D.gsr.p90}）。金银比高说明白银相对黄金便宜，常见于避险或衰退交易阶段，也可能意味着市场更看好黄金的金融属性。</div>`:''}
     ${linkedId?`<div style="margin-top:12px"><button class="btn" onclick="openAssetModal('${linkedId}')">查看对应 ETF 的三档参考买点与测算 →</button></div>`:''}
   `;
-  $('mBody').querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{ sModalState.range = b.dataset.r==='long'?'long':+b.dataset.r; renderSeriesModal(); });
+  $('mBody').querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{ sModalState.range = (b.dataset.r==='long'||b.dataset.r==='10y')?b.dataset.r:+b.dataset.r; renderSeriesModal(); });
   drawChart($('sChart'), {data:sub, refs, lines, fmtY:v=>isGsr?v.toFixed(1):fmt(v, m.price<20?3:2), height:270});
 }
 
@@ -747,24 +871,33 @@ function calcPlan(a, total, includeFirst){
 }
 
 let aModalState = null;
-function openAssetModal(id){
+function openAssetModal(id, presetRange){
   const a = ASSETS.find(x=>x.id===id);
   if(!a) return;
-  aModalState = {a, range: 250, cap: store.get('planCap', 100000), first: a.tone==='good' || (a.tiers[0]&&a.tiers[0].hit)};
+  aModalState = {a, range: presetRange||250, cap: store.get('planCap', 100000), first: a.tone==='good' || (a.tiers[0]&&a.tiers[0].hit)};
   renderAssetModal();
   $('mask').classList.add('open'); document.body.style.overflow='hidden';
 }
 function renderAssetModal(){
   const {a, range, cap, first} = aModalState;
-  const fullSer = SER[a.skey]||[];
-  const isLong = range==='long';
-  const sub = isLong ? (SL[a.skey]||fullSer) : fullSer.slice(-range);
-  const ma = ma250Arr(fullSer), off = fullSer.length - sub.length;
-  const lines = [{color:'#2456d6', values:sub.map((_,i)=>ma[off+i]??null)}];
+  const isLong = range==='long', is10 = range==='10y';
+  const fullSer = is10 ? series10For(a.skey) : (SER[a.skey]||[]);
+  const sub = (isLong || is10) ? (isLong ? (SL[a.skey]||fullSer) : fullSer) : fullSer.slice(-range);
+  const isDaily = sub.length > 1500 || (!is10 && !isLong);
+  const lines = (!isLong && isDaily) ? [{color:'#2456d6', values:ma250Arr(sub)}] : [];
   const vals = sub.map(r=>r[1]), vmin=Math.min(...vals), vmax=Math.max(...vals), vspan=(vmax-vmin)||vmax*0.1||1;
-  const refs = a.tiers.filter(t=>t.idxPrice>=vmin-vspan*0.45 && t.idxPrice<=vmax+vspan*0.45)
-    .map(t=>({v:t.idxPrice, color:'#0d7a68', tag:`参考 ${fmt(t.idxPrice, a.cur<20?3:2)}`}));
-  const ranges = a.isMetal ? [[60,'近3月'],[250,'近1年'],[1250,'近5年'],['long','近20年']] : [[60,'近3月'],[250,'近1年'],[750,'近3年'],[1250,'近5年']];
+  let refs;
+  if(is10){
+    const sv = vals.slice().sort((x,y)=>x-y), qq = p=>sv[Math.min(sv.length-1, Math.floor(sv.length*p))];
+    refs = [{v:qq(.25), color:'#1a8754', tag:`10年25% ${fmt(qq(.25),0)}`, includeMinMax:false},
+            {v:qq(.5), color:'#8a93a3', tag:`10年中位 ${fmt(qq(.5),0)}`, includeMinMax:false},
+            {v:qq(.75), color:'#c0392b', tag:`10年75% ${fmt(qq(.75),0)}`, includeMinMax:false}];
+  } else {
+    refs = a.tiers.filter(t=>t.idxPrice>=vmin-vspan*0.45 && t.idxPrice<=vmax+vspan*0.45)
+      .map(t=>({v:t.idxPrice, color:'#0d7a68', tag:`参考 ${fmt(t.idxPrice, a.cur<20?3:2)}`}));
+  }
+  const ranges = a.isMetal ? [[60,'近3月'],[250,'近1年'],[1250,'近5年'],['10y','近10年'],['long','近20年']] : [[60,'近3月'],[250,'近1年'],[750,'近3年'],[1250,'近5年'],['10y','近10年']];
+  const t10m = getTenStats(a);
 
   let strat = '';
   if(!a.isMetal){
@@ -800,6 +933,8 @@ function renderAssetModal(){
       <div><span>MA250 年线</span><b>${fmt(a.ma250,2)}</b></div>
       <div><span>近5年最大回撤</span><b class="dn">${a.mdd5y}%</b></div>
       <div><span>年化波动率(近1年)</span><b>${a.vol!=null?a.vol+'%':'—'}</b></div>
+      <div><span>近10年价格分位</span><b>${t10m.pricePct10y!=null?t10m.pricePct10y+'%':'—'}</b></div>
+      <div><span>近10年最大回撤</span><b class="dn">${t10m.mdd10y!=null?t10m.mdd10y+'%':'—'}</b></div>
     </div>
     ${warnHtml}
     <div class="infobox" style="margin:8px 0">${strat}<br><span class="mute" style="font-size:12.5px">${esc(a.note)}</span></div>
@@ -808,7 +943,7 @@ function renderAssetModal(){
       <div class="chips" style="margin:0">${ranges.map(([r,lb])=>`<button class="chip${String(range)===String(r)?' on':''}" data-r="${r}">${lb}</button>`).join('')}</div>
     </div>
     <div id="aChart"></div>
-    <small>蓝色虚线为 MA250 年线；绿色虚线为当前可视范围内可见的分档参考价（离现价太远的档位不在图上强行压缩曲线，见下表）。</small>
+    <small>${is10?(lines.length?'蓝色虚线为 MA250 年线；':'')+'绿/灰/红虚线为该 10 年区间 25%/50%/75% 分位价位':(lines.length?'蓝色虚线为 MA250 年线；':'')+'绿色虚线为当前可视范围内可见的分档参考价（见下表）'}</small>
 
     <h3 style="margin-top:16px">三档参考买点（非保证成交或见底价位）</h3>
     <div class="scroll"><table>
@@ -858,7 +993,7 @@ function renderAssetModal(){
     $('copyTip').textContent = ok ? '已复制，可粘贴到备忘录或券商条件单备注' : '复制受限，请手动选中上方表格文字复制';
   };
 
-  $('mBody').querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{ aModalState.range=b.dataset.r==='long'?'long':+b.dataset.r; renderAssetModal(); });
+  $('mBody').querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{ aModalState.range=(b.dataset.r==='long'||b.dataset.r==='10y')?b.dataset.r:+b.dataset.r; renderAssetModal(); });
   drawChart($('aChart'), {data:sub, refs, lines, fmtY:v=>fmt(v, a.cur<20?3:2), height:250});
 
   const gp = $('mGoPrem');
@@ -941,6 +1076,742 @@ function calcPremium(){
 }
 window.calcPremium = calcPremium;
 
+// ===== 双账户/近10年池：纯函数计算（依赖外层 POOL, POOL_DATES, POOL_ITEMS, POOL_HIST, ASSETS, SL10, SER）=====
+const POOL = D.pool && D.pool.dates && D.pool.items ? D.pool : null;
+const POOL_DATES = POOL ? POOL.dates : [];
+const POOL_ITEMS = POOL ? POOL.items : [];
+const POOL_HIST = POOL ? (POOL.hist || {}) : {};
+const poolIdxById = {};
+POOL_ITEMS.forEach((it, i) => { poolIdxById[it.id] = i; });
+const poolIdxByAid = {};
+POOL_ITEMS.forEach((it, i) => { poolIdxByAid[it.aid] = i; });
+
+function subYearsISO(isoDate, years){
+  const y = +isoDate.slice(0,4), m = +isoDate.slice(5,7), d = +isoDate.slice(8,10);
+  const t = new Date(Date.UTC(y - years, m - 1, d));
+  return t.toISOString().slice(0, 10);
+}
+function lowerBound(arr, v){
+  let lo = 0, hi = arr.length;
+  while(lo < hi){ const m = (lo + hi) >>> 1; if(arr[m] < v) lo = m + 1; else hi = m; }
+  return lo;
+}
+function upperBound(arr, v){
+  let lo = 0, hi = arr.length;
+  while(lo < hi){ const m = (lo + hi) >>> 1; if(arr[m] <= v) lo = m + 1; else hi = m; }
+  return lo;
+}
+const pct5Cache = {};
+function getPoolPct5(pid){
+  if(pct5Cache[pid]) return pct5Cache[pid];
+  const closes = POOL_HIST[pid] || [];
+  const out = new Array(closes.length).fill(null);
+  const w = [];
+  for(let i = 0; i < closes.length; i++){
+    const v = closes[i];
+    w.splice(lowerBound(w, v), 0, v);
+    if(i >= 1250) w.splice(lowerBound(w, closes[i - 1250]), 1);
+    if(i >= 1249) out[i] = Math.round(upperBound(w, v) / 1250 * 10000) / 100;
+  }
+  pct5Cache[pid] = out;
+  return out;
+}
+function quantSorted(s, p){
+  if(!s.length) return null;
+  const i = Math.min(s.length - 1, Math.max(0, Math.floor(s.length * p)));
+  return s[i];
+}
+function getPoolItemSeries(pid){
+  // 返回近10年日线 [[date, close], ...]（池内原生数据）
+  const closes = POOL_HIST[pid] || [];
+  const lastD = POOL_DATES[POOL_DATES.length - 1];
+  if(!lastD) return [];
+  const minD = subYearsISO(lastD, 10);
+  const out = [];
+  for(let i = 0; i < POOL_DATES.length; i++) if(POOL_DATES[i] >= minD) out.push([POOL_DATES[i], closes[i]]);
+  return out;
+}
+function getAssetTenYearSeries(a){
+  if(!a) return [];
+  const pi = poolIdxByAid[a.id];
+  if(pi != null) return getPoolItemSeries(POOL_ITEMS[pi].id);
+  if(SL10[a.skey] && SL10[a.skey].length) return SL10[a.skey];
+  const base = (SL[a.skey] && SL[a.skey].length ? SL[a.skey] : (SER[a.skey] || []));
+  if(!base.length) return [];
+  const minD = subYearsISO(base[base.length - 1][0], 10);
+  return base.filter(r => r[0] >= minD);
+}
+function pctOfValue(vals, cur){
+  if(!vals || !vals.length || cur == null) return null;
+  let c = 0; for(let i = 0; i < vals.length; i++) if(vals[i] <= cur) c++;
+  return Math.round(c / vals.length * 1000) / 10;
+}
+function mddOfVals(vals){
+  let pk = -Infinity, mdd = 0;
+  for(const v of vals){ if(v == null) continue; if(v > pk) pk = v; const d = v / pk - 1; if(d < mdd) mdd = d; }
+  return mdd * 100;
+}
+function assetTenStats(a){
+  const s = getAssetTenYearSeries(a);
+  if(s.length < 20) return {pricePct10y: null, mdd10y: null};
+  const vals = s.map(r => r[1]);
+  const cur = a.cur != null ? a.cur : vals[vals.length - 1];
+  return {pricePct10y: pctOfValue(vals, cur), mdd10y: Math.round(mddOfVals(vals) * 10) / 10};
+}
+const tenStatsCache = {};
+function getTenStats(a){
+  if(!tenStatsCache[a.id]) tenStatsCache[a.id] = assetTenStats(a);
+  return tenStatsCache[a.id];
+}
+
+function calcMetrics(v, ds){
+  if(!v || v.length < 2) return null;
+  const n = v.length, first = v[0], last = v[n - 1];
+  const d0 = ds[0], d1 = ds[ds.length - 1];
+  const yrs = Math.max(0.05, (Date.parse(d1) - Date.parse(d0)) / 864e5 / 365.25);
+  const cagr = (Math.pow(last / first, 1 / yrs) - 1) * 100;
+  let pk = first, mdd = 0;
+  const uwStart = new Array(n).fill(0);
+  let maxUwDays = 0, curRun = 0;
+  for(let i = 0; i < n; i++){
+    if(v[i] > pk){ pk = v[i]; curRun = 0; }
+    else { curRun++; if(curRun > maxUwDays) maxUwDays = curRun; }
+    const dd = v[i] / pk - 1; if(dd < mdd) mdd = dd;
+  }
+  let s1 = 0, s2 = 0; const rets = [];
+  for(let i = 1; i < n; i++){ const r = v[i] / v[i - 1] - 1; rets.push(r); s1 += r; s2 += r * r; }
+  const mean = s1 / rets.length;
+  const sd = Math.sqrt(Math.max(0, (s2 - rets.length * mean * mean) / rets.length));
+  const vol = sd * Math.sqrt(252) * 100;
+  const sharpe = (mean * 252 - 0.02) / (vol / 100 || 1e-9);
+  const calmar = cagr / (Math.abs(mdd) * 100 || 1e-9);
+  const roll3 = [];
+  for(let i = 756; i < n; i++) roll3.push(Math.pow(v[i] / v[i - 756], 252 / 756) - 1);
+  const worst3y = roll3.length ? Math.min(...roll3) * 100 : null;
+  return {cagr, mdd: mdd * 100, vol, sharpe, calmar, maxUwMonths: maxUwDays / 21, worst3y, mult: last / first};
+}
+
+// 模拟 4 槽轮动（信号 j=i-1 收盘判定，i 收盘成交，单边万5，同一资产最多1槽，医药消费链槽位上限）
+function simRotation(s0, params){
+  const n = POOL_DATES.length - s0;
+  const K = POOL_ITEMS.length, nSlots = 4, FEE = 0.0005;
+  const cashDaily = Math.pow(1 + (params.cashRate || 0), 1 / 252) - 1;
+  const closesMat = POOL_ITEMS.map(it => POOL_HIST[it.id] || []);
+  const pctMat = POOL_ITEMS.map(it => getPoolPct5(it.id));
+  const isHealth = POOL_ITEMS.map(it => !!it.health);
+  const slots = [];
+  for(let k = 0; k < nSlots; k++) slots.push({a: -1, sh: 0, cash: 1 / nSlots, ei: null, sd: null});
+  const curve = new Array(n), cashShare = new Array(n);
+  const closed = [], events = [];
+  const buyP = params.buyPct, sellP = params.sellPct, maxH = params.maxHealth;
+
+  function step(i, record){
+    const j = i - 1;
+    for(const sl of slots) if(sl.a < 0) sl.cash *= (1 + cashDaily);
+    if(i <= s0){ if(record){ curve[i - s0] = 1; cashShare[i - s0] = 1; } return; }
+    const dayEvents = [];
+    for(const sl of slots){
+      if(sl.a < 0) continue;
+      const v = pctMat[sl.a][j];
+      if(v != null && v >= sellP){
+        const p = closesMat[sl.a][i];
+        const proceeds = sl.sh * p * (1 - FEE);
+        closed.push({assetIdx: sl.a, pid: POOL_ITEMS[sl.a].id, ret: (p * (1 - FEE)) / (closesMat[sl.a][sl.ei] * (1 + FEE)) - 1, days: i - sl.ei, buyDate: POOL_DATES[sl.ei], sellDate: POOL_DATES[i]});
+        dayEvents.push({type: 'sell', name: POOL_ITEMS[sl.a].name, price: p});
+        sl.a = -1; sl.sh = 0; sl.cash = proceeds; sl.ei = null;
+      }
+    }
+    for(const sl of slots){
+      if(sl.a >= 0) continue;
+      const held = new Set(); let nh = 0;
+      for(const s2 of slots) if(s2.a >= 0){ held.add(s2.a); if(isHealth[s2.a]) nh++; }
+      let bestA = -1, bestV = Infinity;
+      for(let a = 0; a < K; a++){
+        const v = pctMat[a][j];
+        if(v == null || v >= buyP || held.has(a)) continue;
+        if(isHealth[a] && nh >= maxH) continue;
+        if(v < bestV){ bestV = v; bestA = a; }
+      }
+      if(bestA >= 0){
+        const p = closesMat[bestA][i];
+        sl.sh = sl.cash / (p * (1 + FEE));
+        sl.cash = 0; sl.a = bestA; sl.ei = i;
+        dayEvents.push({type: 'buy', name: POOL_ITEMS[bestA].name, price: p});
+      }
+    }
+    if(dayEvents.length) events.push({date: POOL_DATES[i], items: dayEvents});
+    if(record){
+      let totC = 0, totE = 0;
+      for(const sl of slots){
+        const val = sl.a < 0 ? sl.cash : sl.sh * closesMat[sl.a][i];
+        totE += val; if(sl.a < 0) totC += sl.cash;
+      }
+      curve[i - s0] = totE; cashShare[i - s0] = totE > 0 ? totC / totE : 0;
+    }
+  }
+  for(let i = s0; i < POOL_DATES.length; i++) step(i, true);
+
+  // 推演“下一交易日按最近收盘信号执行”的计划（不改模拟净值）
+  const j = POOL_DATES.length - 1;
+  const nextPlan = [];
+  const simSlots = slots.map(sl => Object.assign({}, sl));
+  for(const sl of simSlots){
+    if(sl.a >= 0){
+      const v = pctMat[sl.a][j];
+      if(v != null && v >= sellP){
+        nextPlan.push({type: 'sell', name: POOL_ITEMS[sl.a].name, etfCode: POOL_ITEMS[sl.a].etfCode, reason: `5年分位 ${v.toFixed(1)}% ≥ 卖出线 ${sellP}%`});
+        sl.a = -1;
+      }
+    }
+  }
+  for(const sl of simSlots){
+    if(sl.a >= 0) continue;
+    const held = new Set(); let nh = 0;
+    for(const s2 of simSlots) if(s2.a >= 0){ held.add(s2.a); if(isHealth[s2.a]) nh++; }
+    let bestA = -1, bestV = Infinity;
+    for(let a = 0; a < K; a++){
+      const v = pctMat[a][j];
+      if(v == null || v >= buyP || held.has(a)) continue;
+      if(isHealth[a] && nh >= maxH) continue;
+      if(v < bestV){ bestV = v; bestA = a; }
+    }
+    if(bestA >= 0){
+      nextPlan.push({type: 'buy', name: POOL_ITEMS[bestA].name, etfCode: POOL_ITEMS[bestA].etfCode, reason: `5年分位 ${bestV.toFixed(1)}% < 买入线 ${buyP}%`});
+      sl.a = bestA;
+    }
+  }
+
+  const snap = slots.map(sl => {
+    if(sl.a < 0) return {cash: true};
+    const a = sl.a, pNow = closesMat[a][POOL_DATES.length - 1];
+    const pIn = closesMat[a][sl.ei];
+    return {cash: false, id: POOL_ITEMS[a].id, aid: POOL_ITEMS[a].aid, name: POOL_ITEMS[a].name, etfCode: POOL_ITEMS[a].etfCode,
+      buyDate: POOL_DATES[sl.ei], holdDays: POOL_DATES.length - sl.ei, retPct: (pNow / pIn - 1) * 100,
+      curPct5: getPoolPct5(POOL_ITEMS[a].id)[POOL_DATES.length - 1]};
+  });
+  return {curve, cashShare, closed, events, snap, nextPlan};
+}
+
+function normSlice(arr, s0, s1){
+  const sub = arr.slice(s0, s1);
+  let base = sub[0];
+  for(const v of sub) if(v != null){ base = v; break; }
+  const out = [];
+  let last = base || 1;
+  for(const v of sub){ if(v != null) last = v; out.push(last / (base || 1)); }
+  return out;
+}
+
+function blendMonthlyCurve(hlvCurve, rotCurve, ds, w){
+  const n = hlvCurve.length, out = new Array(n);
+  let a = w, b = 1 - w;
+  out[0] = 1;
+  for(let i = 1; i < n; i++){
+    a *= hlvCurve[i] / hlvCurve[i - 1];
+    b *= rotCurve[i] / rotCurve[i - 1];
+    out[i] = a + b;
+    if(ds[i].slice(0, 7) !== ds[i - 1].slice(0, 7)){ a = out[i] * w; b = out[i] * (1 - w); }
+  }
+  return out;
+}
+
+function runDualStudy(params, yearsBack){
+  if(!POOL) return null;
+  const lastD = POOL_DATES[POOL_DATES.length - 1];
+  // 从固定起点连续模拟，截取 trailing 区间净值，保证当前持仓与明日计划不随图表区间变化
+  let fullS0 = POOL_DATES.indexOf('2016-03-01');
+  if(fullS0 < 0){
+    fullS0 = POOL_DATES.findIndex((_, i) => POOL_ITEMS.every(it => getPoolPct5(it.id)[i] != null));
+    if(fullS0 < 1) fullS0 = 1250;
+  }
+  const fullSim = simRotation(fullS0, params);
+  const fullCurve = fullSim.curve.map((x, i) => x / fullSim.curve[0]);
+
+  const minD = subYearsISO(lastD, yearsBack);
+  let s0 = 0;
+  while(s0 < POOL_DATES.length && POOL_DATES[s0] < minD) s0++;
+  if(s0 < fullS0) s0 = fullS0;
+  const ds = POOL_DATES.slice(s0);
+  const k0 = s0 - fullS0;
+  const rotV = fullCurve.slice(k0);
+  const rBase = rotV[0] || 1;
+  for(let i = 0; i < rotV.length; i++) rotV[i] /= rBase;
+  const hlvV = normSlice(POOL.hlvTr, s0, POOL_DATES.length);
+  const csiV = POOL.csiTr && POOL.csiTr[s0] ? normSlice(POOL.csiTr, s0, POOL_DATES.length) : null;
+  const blendV = blendMonthlyCurve(hlvV, rotV, ds, params.baseWeight);
+
+  // 分年收益
+  const yrsSet = [];
+  ds.forEach(d => { const y = d.slice(0,4); if(!yrsSet.includes(y)) yrsSet.push(y); });
+  function yearly(cur){
+    return yrsSet.map(y => {
+      let firstIdx = 0; while(firstIdx < ds.length && ds[firstIdx] < y + '-01-01') firstIdx++;
+      if(firstIdx >= ds.length) return null;
+      const lastIdx = (() => { let k = ds.length - 1; while(k >= 0 && ds[k] >= y + '-12-31') k--; return k; })();
+      const base = firstIdx > 0 ? cur[firstIdx - 1] : cur[0];
+      return (cur[lastIdx] / base - 1) * 100;
+    });
+  }
+  const closed = fullSim.closed;
+  const rets = closed.map(x => x.ret).sort((a, b) => a - b);
+  const daysArr = closed.map(x => x.days).sort((a, b) => a - b);
+  let avgCash = 0; for(const x of fullSim.cashShare) avgCash += x; avgCash /= Math.max(1, fullSim.cashShare.length);
+
+  return {
+    ds, rotV, hlvV, csiV, blendV, rotFull: fullSim,
+    metrics: {
+      blend: calcMetrics(blendV, ds), rot: calcMetrics(rotV, ds),
+      hlv: calcMetrics(hlvV, ds), csi: csiV ? calcMetrics(csiV, ds) : null,
+    },
+    years: yrsSet,
+    yearly: {blend: yearly(blendV), rot: yearly(rotV), hlv: yearly(hlvV)},
+    tradeStats: {
+      closedCount: closed.length,
+      winRate: closed.length ? closed.filter(x => x.ret > 0).length / closed.length * 100 : 0,
+      medRet: rets.length ? (rets[Math.floor(rets.length / 2)] * 100) : 0,
+      medDays: daysArr.length ? daysArr[Math.floor(daysArr.length / 2)] : 0,
+      avgCashPct: avgCash * 100,
+    }
+  };
+}
+
+function series10For(skey){
+  const pit = POOL_ITEMS.find(it => ('asset_' + it.aid) === skey || ('ov_' + it.id) === skey);
+  if(pit) return getPoolItemSeries(pit.id);
+  if(SL10[skey] && SL10[skey].length) return SL10[skey];
+  const base = SER[skey] || SL[skey] || [];
+  if(!base.length) return [];
+  const minD = subYearsISO(base[base.length - 1][0], 10);
+  return base.filter(r => r[0] >= minD);
+}
+
+// 多序列净值对比图（支持图例点击开关、十字线查看各序列净值与区间涨幅）
+function drawMultiChart(box, cfg){
+  const ds = cfg.dates || [];
+  const items = (cfg.items || []).filter(it => it.on);
+  const allItems = cfg.items || [];
+  let legendHtml = `<div class="legrow">` + allItems.map(it =>
+    `<button type="button" class="legbtn${it.on ? '' : ' off'}" data-mk="${esc(it.key)}"><i style="background:${it.color}"></i>${esc(it.name)}</button>`
+  ).join('') + `</div>`;
+
+  if(!ds.length || !items.length){
+    box.innerHTML = legendHtml + `<div class="chartbox"><small style="display:block;padding:24px 0;text-align:center">${ds.length ? '请至少勾选一条曲线查看走势' : '暂无可绘制的净值曲线'}</small></div>`;
+    box.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { if(cfg.onToggle) cfg.onToggle(b.dataset.mk); });
+    return;
+  }
+  const n = ds.length;
+  const W = 760, H = cfg.height || 310, L = 14, R = 58, T = 16, B = 30, PW = W - L - R, PH = H - T - B;
+  const vals = [];
+  items.forEach(it => it.values.forEach(v => { if(v != null && isFinite(v)) vals.push(v); }));
+  vals.push(1);
+  let min = Math.min(...vals), max = Math.max(...vals);
+  const sp = (max - min) || 0.2; min = Math.max(0, min - sp * 0.08); max = max + sp * 0.08;
+  const X = i => L + (n <= 1 ? 0 : i / (n - 1)) * PW;
+  const Y = v => T + (max - v) / (max - min) * PH;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;overflow:visible;touch-action:pan-y">`;
+  for(let k = 0; k <= 4; k++){
+    const v = min + (max - min) * k / 4, y = Y(v);
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/>`;
+    svg += `<text x="${W - R + 5}" y="${y + 3.5}" font-size="10.5" fill="var(--mute)">${v.toFixed(2)}</text>`;
+  }
+  if(1 >= min && 1 <= max){
+    const y1 = Y(1);
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y1}" y2="${y1}" stroke="var(--mute)" stroke-width="1" stroke-dasharray="4 4" opacity=".6"/>`;
+  }
+  items.forEach(it => {
+    let pts = '';
+    for(let i = 0; i < n; i++){ const v = it.values[i]; if(v == null || !isFinite(v)) continue; pts += `${X(i).toFixed(1)},${Y(v).toFixed(1)} `; }
+    svg += `<polyline fill="none" stroke="${it.color}" stroke-width="${it.width || 1.8}" stroke-linejoin="round" points="${pts.trim()}"/>`;
+  });
+  const tIdx = n > 4 ? [0, Math.floor((n-1)/3), Math.floor((n-1)*2/3), n-1] : [0, n-1];
+  tIdx.forEach((idx, j) => {
+    const anc = j === 0 ? 'start' : (j === tIdx.length - 1 ? 'end' : 'middle');
+    svg += `<text x="${X(idx)}" y="${H - 8}" text-anchor="${anc}" font-size="10.5" fill="var(--mute)">${ds[idx]}</text>`;
+  });
+  svg += `<g class="mxh" style="display:none"><line x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--mute)" stroke-dasharray="3 3"/>` +
+    items.map(it => `<circle class="mc-${esc(it.key)}" cx="0" cy="0" r="3.8" fill="${it.color}" stroke="var(--card)" stroke-width="1.5"/>`).join('') + `</g>`;
+  svg += `<rect x="${L}" y="${T}" width="${PW}" height="${PH}" fill="transparent" style="cursor:crosshair"/>`;
+  svg += `</svg><div class="ctip" style="max-width:290px;white-space:normal;min-width:200px"></div>`;
+
+  box.innerHTML = legendHtml + `<div class="chartbox" style="margin:2px 0 4px">${svg}</div>`;
+  box.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { if(cfg.onToggle) cfg.onToggle(b.dataset.mk); });
+  const s = box.querySelector('svg'), g = s.querySelector('.mxh'), tip = box.querySelector('.ctip');
+  s.addEventListener('pointermove', ev => {
+    const rect = s.getBoundingClientRect();
+    if(!rect.width) return;
+    const sx = (ev.clientX - rect.left) * (W / rect.width);
+    const idx = Math.max(0, Math.min(n - 1, Math.round((sx - L) / PW * (n - 1))));
+    g.style.display = '';
+    g.querySelector('line').setAttribute('x1', X(idx)); g.querySelector('line').setAttribute('x2', X(idx));
+    let th = `<b>${esc(ds[idx])}</b>`;
+    items.forEach(it => {
+      const v = it.values[idx]; if(v == null || !isFinite(v)) return;
+      const c = g.querySelector('.mc-' + it.key);
+      if(c){ c.setAttribute('cy', Y(v)); c.setAttribute('cx', X(idx)); }
+      const chg = (v / (it.values[0] || 1) - 1) * 100;
+      th += `<div style="margin-top:3px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${it.color};margin-right:5px"></span>${esc(it.name)}：<b>${v.toFixed(3)}</b> <span class="${chg >= 0 ? 'up' : 'dn'}">(${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%)</span></div>`;
+    });
+    tip.innerHTML = th; tip.style.display = 'block';
+    const lx = (X(idx) / W) * rect.width;
+    tip.style.left = Math.min(Math.max(2, rect.width - 240), Math.max(2, lx + 16)) + 'px';
+    tip.style.top = '4px';
+  });
+  s.addEventListener('pointerleave', () => { g.style.display = 'none'; tip.style.display = 'none'; });
+}
+
+// ===== 双账户界面交互 =====
+const DUAL_DEFAULT = {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 0.5, cashRate: 0.02};
+let dualParams = Object.assign({}, DUAL_DEFAULT, store.get('dualParamsV1', {}));
+dualParams.maxHealth = [1, 2, 3, 4].includes(+dualParams.maxHealth) ? +dualParams.maxHealth : 2;
+dualParams.baseWeight = Math.min(1, Math.max(0, +dualParams.baseWeight || 0));
+dualParams.cashRate = isFinite(+dualParams.cashRate) ? +dualParams.cashRate : 0.02;
+
+let dualRangeYears = 10, poolFilter = 'all', poolPriceSel = 'cyb', poolRangeMode = '10y';
+const dualLegend = store.get('dualLegendV1', {blend: true, rot: true, hlv: true, csi: false});
+let lastDualStudy = null, dualTimer = null;
+
+function saveDualParams(){ store.set('dualParamsV1', dualParams); }
+function pctTrackHTML(p5, buyP, sellP){
+  const pos = p5 == null ? 50 : Math.min(99, Math.max(1, p5));
+  return `<div class="pcttrack" title="当前5年分位 ${p5 == null ? '—' : p5.toFixed(1) + '%'}"><s style="left:${buyP}%"></s><s style="left:${sellP}%"></s><b style="left:${pos}%"></b></div>`;
+}
+
+function renderDualBanner(){
+  const el = $('dualBanner');
+  if(!el) return;
+  if(!POOL || !POOL_DATES.length){ el.innerHTML = ''; return; }
+  const st = runDualStudy(DUAL_DEFAULT, 10);
+  if(!st){ el.innerHTML = ''; return; }
+  let nBuy = 0;
+  POOL_ITEMS.forEach(it => { const a = getPoolPct5(it.id); const v = a[a.length - 1]; if(v != null && v < DUAL_DEFAULT.buyPct) nBuy++; });
+  el.innerHTML = `<section class="card" style="margin-top:6px;padding:12px 15px;background:linear-gradient(90deg,var(--accent-bg),var(--card));border-color:var(--accent)">
+    <div class="row" style="gap:12px">
+      <div style="flex:1;min-width:230px">
+        <b>底仓 + 轮动增强 · 近10年检验</b> <span class="mute" style="font-size:12.5px">（推荐规则：20%买 / 50%卖 / 医药消费限2槽 / 50%底仓）</span>
+        <div style="font-size:12.5px;margin-top:3px">组合年化 <b class="up">${st.metrics.blend.cagr.toFixed(2)}%</b> · 最大回撤 <b>${st.metrics.blend.mdd.toFixed(1)}%</b>　|　纯红利低波全收益 年化 ${st.metrics.hlv.cagr.toFixed(2)}% · 回撤 ${st.metrics.hlv.mdd.toFixed(1)}%　|　当前观察池 <b>${nBuy}</b>/12 个低于20%买入线</div>
+      </div>
+      <button class="btn sm" onclick="switchView('dual')">进入双账户看板 →</button>
+    </div></section>`;
+}
+window.renderDualBanner = renderDualBanner;
+
+function syncDualControls(){
+  $('dBuy').value = dualParams.buyPct; $('dBuyV').textContent = dualParams.buyPct;
+  $('dSell').value = dualParams.sellPct; $('dSellV').textContent = dualParams.sellPct;
+  $('dBase').value = Math.round(dualParams.baseWeight * 100); $('dBaseV').textContent = Math.round(dualParams.baseWeight * 100);
+  $('dCash').value = Math.round(dualParams.cashRate * 1000) / 10;
+  document.querySelectorAll('#dHealthChips .chip').forEach(b => b.classList.toggle('on', +b.dataset.h === dualParams.maxHealth));
+  document.querySelectorAll('#dualRangeChips .chip').forEach(b => b.classList.toggle('on', +b.dataset.y === dualRangeYears));
+  const presets = {
+    rec: {buyPct:20, sellPct:50, maxHealth:2, baseWeight:0.5},
+    pure: {buyPct:20, sellPct:50, maxHealth:2, baseWeight:0},
+    strict: {buyPct:15, sellPct:50, maxHealth:2, baseWeight:0.5},
+    hlv: {buyPct:20, sellPct:50, maxHealth:2, baseWeight:1}
+  };
+  document.querySelectorAll('#dualPresets .chip').forEach(b => {
+    const p = presets[b.dataset.preset];
+    b.classList.toggle('on', !!p && Math.abs(p.buyPct - dualParams.buyPct) < 1e-6 && Math.abs(p.sellPct - dualParams.sellPct) < 1e-6 && p.maxHealth === dualParams.maxHealth && Math.abs(p.baseWeight - dualParams.baseWeight) < 1e-6);
+  });
+}
+
+function fmtSignedPct(v, d=2){ return (v >= 0 ? '+' : '') + Number(v).toFixed(d) + '%'; }
+function valCell(v, suffix, invertGood){
+  if(v == null || !isFinite(v)) return '<td>—</td>';
+  return `<td>${v.toFixed(2)}${suffix || ''}</td>`;
+}
+
+function renderDual(){
+  if(!POOL || !POOL_ITEMS.length){
+    const msg = '<div class="warnbox">双账户池数据尚未写入 data.js：GitHub Actions 正在首次抓取约 10 年池数据（约 1–2 分钟），稍后刷新页面即可查看完整回测与信号灯。</div>';
+    $('dualKpis').innerHTML = '';
+    $('dualChartWrap').innerHTML = msg;
+    $('dualMetricsTbl').innerHTML = ''; $('dualTradeSum').textContent = '';
+    $('dualSlots').innerHTML = msg; $('dualNextPlan').innerHTML = '';
+    $('poolSignalTbl').innerHTML = ''; $('poolAssetChips').innerHTML = '';
+    $('poolPriceStats').innerHTML = ''; $('poolPriceChart').innerHTML = '';
+    return;
+  }
+  syncDualControls();
+  const st = runDualStudy(dualParams, dualRangeYears);
+  lastDualStudy = st;
+
+  // 1. KPI 小卡
+  let nBuy = 0, nDeep = 0;
+  POOL_ITEMS.forEach(it => {
+    const arr = getPoolPct5(it.id), v = arr[arr.length - 1];
+    if(v != null && v < dualParams.buyPct) nBuy++;
+    if(v != null && v < 15) nDeep++;
+  });
+  const mB = st.metrics.blend, mH = st.metrics.hlv;
+  const inSlots = st.rotFull.snap.filter(s => !s.cash).length;
+  const ts = st.tradeStats;
+  $('dualKpis').innerHTML = `
+    <div class="kcard"><div class="mute" style="font-size:12px">当前观察池低于买入线（${dualParams.buyPct}%）</div>
+      <div style="font-size:25px;font-weight:800;margin:4px 0">${nBuy} <span style="font-size:14px;font-weight:500;color:var(--mute)">/ 12 个</span></div>
+      <div class="mute" style="font-size:12px">其中低于15%深度线 ${nDeep} 个 · 不够便宜时其余槽位拿现金</div></div>
+    <div class="kcard"><div class="mute" style="font-size:12px">组合所选区间年化</div>
+      <div style="font-size:25px;font-weight:800;margin:4px 0" class="${mB.cagr>=0?'up':'dn'}">${mB.cagr.toFixed(2)}%</div>
+      <div class="mute" style="font-size:12px">最大回撤 ${mB.mdd.toFixed(1)}% · 同期纯红利低波全收益年化 ${mH.cagr.toFixed(2)}%（回撤 ${mH.mdd.toFixed(1)}%）</div></div>
+    <div class="kcard"><div class="mute" style="font-size:12px">当前模拟轮动槽位占用</div>
+      <div style="font-size:25px;font-weight:800;margin:4px 0">${inSlots} <span style="font-size:14px;font-weight:500;color:var(--mute)">/ 4 槽持仓</span></div>
+      <div class="mute" style="font-size:12px">全程平均现金占比 ${ts.avgCashPct.toFixed(0)}% · 已平仓胜率 ${ts.winRate.toFixed(0)}%</div></div>
+    <div class="kcard"><div class="mute" style="font-size:12px">当前生效的纪律</div>
+      <div style="font-size:15px;font-weight:800;margin:6px 0 4px;white-space:nowrap">买&lt;${dualParams.buyPct}% · 卖≥${dualParams.sellPct}%</div>
+      <div class="mute" style="font-size:12px">医药消费链最多 ${dualParams.maxHealth >= 4 ? '不限' : dualParams.maxHealth + ' 槽'} · 底仓 ${Math.round(dualParams.baseWeight*100)}% · 参数本机保存</div></div>`;
+
+  // 2. 净值对比图与指标表
+  drawMultiChart($('dualChartWrap'), {
+    dates: st.ds,
+    items: [
+      {key: 'blend', name: `底仓${Math.round(dualParams.baseWeight*100)}%+轮动${100-Math.round(dualParams.baseWeight*100)}%`, color: '#2456d6', values: st.blendV, width: 2.3, on: dualLegend.blend !== false},
+      {key: 'rot', name: '纯4槽轮动', color: '#d9822b', values: st.rotV, width: 1.7, on: dualLegend.rot !== false},
+      {key: 'hlv', name: '红利低波全收益', color: '#c0392b', values: st.hlvV, width: 1.7, on: dualLegend.hlv !== false},
+      {key: 'csi', name: '沪深300全收益', color: '#6b778c', values: st.csiV || st.hlvV, width: 1.5, on: dualLegend.csi === true},
+    ],
+    onToggle: (k) => { dualLegend[k] = !dualLegend[k]; store.set('dualLegendV1', dualLegend); renderDualChartOnly(st); }
+  });
+
+  const m = st.metrics;
+  const cols = [
+    {lb: `底仓+轮动组合`, v: m.blend},
+    {lb: '纯4槽轮动', v: m.rot},
+    {lb: '红利低波全收益', v: m.hlv},
+    {lb: '沪深300全收益', v: m.csi},
+  ];
+  const rowsDef = [
+    ['年化收益', x => x.cagr.toFixed(2) + '%'],
+    ['最大回撤', x => x.mdd.toFixed(2) + '%'],
+    ['年化波动率', x => x.vol.toFixed(1) + '%'],
+    ['夏普比率(无风险2%)', x => x.sharpe.toFixed(2)],
+    ['卡玛比率(年化/回撤)', x => x.calmar.toFixed(2)],
+    ['期末净值倍数', x => x.mult.toFixed(2) + ' 倍'],
+    ['最长未创新高', x => x.maxUwMonths.toFixed(1) + ' 个月'],
+    ['最差滚动3年年化', x => x.worst3y == null ? '区间不足3年' : fmtSignedPct(x.worst3y)],
+  ];
+  let th = `<tr><th>指标</th>${cols.map((c, i) => `<th${i===0?' style="color:var(--blue-ink)"':''}>${c.lb}${i===0?'<span class="tbltag">当前参数</span>':''}</th>`).join('')}</tr>`;
+  th += rowsDef.map(([name, fn], ri) => `<tr><td>${name}</td>${cols.map((c, i) => `<td${i===0?' style="font-weight:700;background:var(--accent-bg)"':''}>${c.v ? fn(c.v) : '—'}</td>`).join('')}</tr>`).join('');
+  $('dualMetricsTbl').innerHTML = th;
+
+  $('dualTradeSum').innerHTML = `纯轮动纸面口径（自2016-03连续模拟至最新收盘）：平仓 <b>${ts.closedCount}</b> 笔、胜率 <b>${ts.winRate.toFixed(1)}%</b>、已平仓收益中位 <b>${ts.medRet.toFixed(1)}%</b>、持有交易日中位 <b>${ts.medDays}</b> 天、平均现金占比 <b>${ts.avgCashPct.toFixed(1)}%</b>。`;
+  $('dualRangeDates').textContent = `图表区间：${st.ds[0]} 至 ${st.ds[st.ds.length - 1]}`;
+
+  let yh = `<tr><th>年份</th><th>底仓+轮动组合</th><th>纯4槽轮动</th><th>红利低波全收益</th></tr>`;
+  st.years.map((y, i) => ({y, b: st.yearly.blend[i], r: st.yearly.rot[i], h: st.yearly.hlv[i]})).reverse().forEach(o => {
+    const c = v => `<td class="${v>=0?'up':'dn'}">${fmtSignedPct(v, 1)}</td>`;
+    yh += `<tr><td>${o.y}</td>${c(o.b)}${c(o.r)}${c(o.h)}</tr>`;
+  });
+  $('dualYearlyTbl').innerHTML = yh;
+
+  // 3. 明日计划与槽位
+  renderDualSlots(st);
+  // 4. 信号灯表
+  renderPoolSignals();
+  // 5. 近10年价格大图
+  renderPoolPrice();
+}
+
+function renderDualChartOnly(st){
+  st = st || lastDualStudy;
+  if(!st) return;
+  drawMultiChart($('dualChartWrap'), {
+    dates: st.ds,
+    items: [
+      {key: 'blend', name: `底仓${Math.round(dualParams.baseWeight*100)}%+轮动${100-Math.round(dualParams.baseWeight*100)}%`, color: '#2456d6', values: st.blendV, width: 2.3, on: dualLegend.blend !== false},
+      {key: 'rot', name: '纯4槽轮动', color: '#d9822b', values: st.rotV, width: 1.7, on: dualLegend.rot !== false},
+      {key: 'hlv', name: '红利低波全收益', color: '#c0392b', values: st.hlvV, width: 1.7, on: dualLegend.hlv !== false},
+      {key: 'csi', name: '沪深300全收益', color: '#6b778c', values: st.csiV || st.hlvV, width: 1.5, on: dualLegend.csi === true},
+    ],
+    onToggle: (k) => { dualLegend[k] = !dualLegend[k]; store.set('dualLegendV1', dualLegend); renderDualChartOnly(); }
+  });
+}
+
+function renderDualSlots(st){
+  const fs = st.rotFull;
+  $('poolSigDate').textContent = `信号按 ${POOL_DATES[POOL_DATES.length - 1]} 收盘计算（盘中价不计入）`;
+  if(!fs.nextPlan.length){
+    $('dualNextPlan').innerHTML = `<b>下一交易日调仓计划：</b><span class="pill p-mid">无需调仓 · 继续持有当前槽位</span> <small class="mute">当前持仓均未触及 ${dualParams.sellPct}% 卖出线，且空仓槽暂无需新开仓</small>`;
+  } else {
+    const sells = fs.nextPlan.filter(x => x.type === 'sell'), buys = fs.nextPlan.filter(x => x.type === 'buy');
+    $('dualNextPlan').innerHTML = `<b>下一交易日收盘模拟调仓计划：</b><div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px">` +
+      fs.nextPlan.map(x => `<span class="pill ${x.type==='buy'?'p-good':'p-hot'}" style="font-size:12.5px;padding:4px 10px">${x.type==='buy'?'买入':'卖出'} ${esc(x.name)}（${x.etfCode}）</span>`).join('') +
+      `</div><div style="font-size:12px;color:var(--mute);margin-top:6px">触发依据：${fs.nextPlan.map(x => esc(x.name) + ' ' + x.reason).join('；')}。次日若盘中分位不变，收盘附近执行；模拟信号非券商自动委托。</div>`;
+  }
+  const lastIdx = POOL_DATES.length - 1;
+  let cards = fs.snap.map((s, i) => {
+    if(s.cash){
+      // 找当前最便宜的可买候选
+      const heldIds = new Set(fs.snap.filter(x => !x.cash).map(x => x.id));
+      let best = null;
+      POOL_ITEMS.forEach(it => {
+        if(heldIds.has(it.id)) return;
+        const v = getPoolPct5(it.id)[lastIdx];
+        if(v == null) return;
+        if(!best || v < best.v) best = {name: it.name, v};
+      });
+      return `<div class="slotcard"><div class="row"><b>槽位 ${i+1} · 现金</b><span class="pill p-blue">货基/现金</span></div>
+        <div style="font-size:13px;margin:10px 0 6px;color:var(--mute)">当前空仓等待便宜货，吃年化 ${(dualParams.cashRate*100).toFixed(1)}% 利息</div>
+        <div style="font-size:12.5px">池内最低分位参考：${best ? esc(best.name) + `（${best.v.toFixed(1)}%）` : '—'}</div></div>`;
+    }
+    const gap = s.curPct5 != null ? (dualParams.sellPct - s.curPct5) : null;
+    const stTxt = s.curPct5 != null && s.curPct5 >= dualParams.sellPct ? '<span class="pill p-hot">已达卖线</span>' : `<span class="pill p-mid">距卖线还差 ${gap != null ? gap.toFixed(1) : '—'}</span>`;
+    return `<div class="slotcard"><div class="row" style="gap:4px"><b>槽位 ${i+1} · ${esc(s.name)}</b><small class="mute">${s.etfCode}</small></div>
+      <div class="row" style="margin-top:8px"><span style="font-size:22px;font-weight:800" class="${s.retPct>=0?'up':'dn'}">${fmtSignedPct(s.retPct)}</span>${stTxt}</div>
+      ${pctTrackHTML(s.curPct5, dualParams.buyPct, dualParams.sellPct)}
+      <div style="font-size:12px;color:var(--mute);line-height:1.7">当前5年分位 <b>${s.curPct5 != null ? s.curPct5.toFixed(1) : '—'}%</b><br>买入日 ${esc(s.buyDate)} · 已持 ${s.holdDays} 个交易日</div></div>`;
+  }).join('');
+  $('dualSlots').innerHTML = cards;
+}
+
+function renderPoolSignals(){
+  let rows = [];
+  POOL_ITEMS.forEach(it => {
+    const closes = POOL_HIST[it.id] || [];
+    const lastIdx = closes.length - 1;
+    const cur = closes[lastIdx];
+    const p5 = getPoolPct5(it.id)[lastIdx];
+    const sub5 = closes.slice(Math.max(0, lastIdx - 1249)).slice().sort((a, b) => a - b);
+    const q20 = quantSorted(sub5, 0.20), q15 = quantSorted(sub5, 0.15), q50 = quantSorted(sub5, 0.50);
+    const s10 = getPoolItemSeries(it.id).map(r => r[1]);
+    const p10 = pctOfValue(s10, cur);
+    const asset = ASSETS.find(a => a.id === it.aid);
+    const etfNow = asset ? asset.etfPrice : null;
+    const conv = tp => etfNow && cur ? '¥' + fmt(etfNow * tp / cur, 3) : '—';
+    let label, tone;
+    if(p5 != null && p5 < dualParams.buyPct){ label = '低于买线·可买'; tone = 'good'; }
+    else if(p5 != null && p5 >= dualParams.sellPct){ label = '高于卖线·不买'; tone = 'hot'; }
+    else if(p5 != null && p5 < dualParams.buyPct + 10){ label = '接近买线'; tone = 'blue'; }
+    else { label = '两线之间观望'; tone = 'mid'; }
+    rows.push({it, cur, p5, p10, label, tone, etfNow, q20c: conv(q20), q15c: conv(q15), q50c: conv(q50)});
+  });
+  rows.sort((a, b) => (a.p5 == null ? 999 : a.p5) - (b.p5 == null ? 999 : b.p5));
+  const filtered = rows.filter(r => {
+    if(poolFilter === 'buy') return r.p5 != null && r.p5 < dualParams.buyPct;
+    if(poolFilter === 'all') return true;
+    return r.it.group === poolFilter;
+  });
+  let h = `<tr><th>指数 / 对应ETF</th><th>5年价格分位</th><th>近10年分位</th><th>20%参考买价</th><th>15%深度买价</th><th>50%卖出参考价</th><th>状态</th><th>操作</th></tr>`;
+  h += filtered.map(r => `<tr>
+    <td><b>${esc(r.it.name)}</b> <span class="mute" style="font-size:11.5px">${r.it.etfCode}</span><br><small>${esc(r.it.group)}</small></td>
+    <td style="min-width:125px"><b>${r.p5 != null ? r.p5.toFixed(1) + '%' : '—'}</b>${pctTrackHTML(r.p5, dualParams.buyPct, dualParams.sellPct)}</td>
+    <td>${r.p10 != null ? r.p10.toFixed(0) + '%' : '—'}</td>
+    <td>${r.q20c}<br><small>现价 ${fmt(r.etfNow,3)}</small></td>
+    <td>${r.q15c}</td><td>${r.q50c}</td>
+    <td><span class="pill p-${r.tone}">${r.label}</span></td>
+    <td><button type="button" class="tbtn" data-pview="${esc(r.it.aid)}">10年图</button> <button type="button" class="tbtn" data-pcalc="${esc(r.it.aid)}">测算</button></td>
+  </tr>`).join('');
+  $('poolSignalTbl').innerHTML = h || '<tr><td colspan="8">当前筛选条件下没有资产。</td></tr>';
+}
+
+function renderPoolPrice(){
+  $('poolAssetChips').innerHTML = POOL_ITEMS.map(it =>
+    `<button type="button" class="chip${it.id===poolPriceSel?' on':''}" data-ppid="${esc(it.id)}">${esc(it.name)}</button>`).join('');
+  document.querySelectorAll('#poolRangeChips .chip').forEach(b => b.classList.toggle('on', String(b.dataset.pr) === String(poolRangeMode)));
+  const item = POOL_ITEMS.find(x => x.id === poolPriceSel) || POOL_ITEMS[0];
+  const full10 = getPoolItemSeries(item.id);
+  const sub = poolRangeMode === '10y' ? full10 : full10.slice(-poolRangeMode);
+  if(!sub.length){ $('poolPriceChart').innerHTML = '<small>暂无该指数价格序列</small>'; return; }
+  const vals = sub.map(r => r[1]);
+  const first = vals[0], last = vals[vals.length - 1];
+  const yrs = Math.max(0.02, (Date.parse(sub[sub.length-1][0]) - Date.parse(sub[0][0])) / 864e5 / 365.25);
+  const ann = (Math.pow(last / first, 1 / yrs) - 1) * 100;
+  const hi = Math.max(...vals), lo = Math.min(...vals);
+  const svals = vals.slice().sort((a, b) => a - b);
+  const q25 = quantSorted(svals, 0.25), q50 = quantSorted(svals, 0.50), q75 = quantSorted(svals, 0.75);
+  const pctInRange = pctOfValue(vals, last);
+  const dec = last < 100 ? 2 : 0;
+  const rangeLb = poolRangeMode === '10y' ? '近10年' : (poolRangeMode === 250 ? '近1年' : (poolRangeMode === 750 ? '近3年' : '近5年'));
+  $('poolPriceStats').innerHTML = `
+    <div><span>最新点位（${sub[sub.length-1][0]}）</span><b>${fmt(last, 2)}</b></div>
+    <div><span>${rangeLb}区间涨跌</span><b class="${last>=first?'up':'dn'}">${fmtSignedPct((last/first-1)*100, 1)}</b></div>
+    <div><span>区间年化（复利）</span><b class="${ann>=0?'up':'dn'}">${fmtSignedPct(ann, 1)}</b></div>
+    <div><span>区间最高 / 最低</span><b>${fmt(hi, dec)} / ${fmt(lo, dec)}</b></div>
+    <div><span>现价处该区间分位</span><b>${pctInRange != null ? pctInRange + '%' : '—'}</b></div>
+    <div><span>区间最大回撤</span><b class="dn">${mddOfVals(vals).toFixed(1)}%</b></div>`;
+  const maFull = ma250Arr(full10), off = full10.length - sub.length;
+  const lines = poolRangeMode === '10y' || poolRangeMode === 1250 ? [{color: '#2456d6', values: sub.map((_, i) => maFull[off + i] ?? null)}] : [];
+  const refs = [
+    {v: q25, color: '#1a8754', tag: `25%分位 ${fmt(q25, 0)}`, includeMinMax: false},
+    {v: q50, color: '#8a93a3', tag: `中位 ${fmt(q50, 0)}`, includeMinMax: false},
+    {v: q75, color: '#c0392b', tag: `75%分位 ${fmt(q75, 0)}`, includeMinMax: false},
+  ];
+  drawChart($('poolPriceChart'), {data: sub, refs, lines, fmtY: v => fmt(v, dec), height: 275});
+}
+
+function scheduleDualRecompute(){
+  clearTimeout(dualTimer);
+  dualTimer = setTimeout(() => renderDual(), 16);
+}
+
+function initDual(){
+  if(!$('dBuy')) return;
+  $('dBuy').addEventListener('input', () => {
+    dualParams.buyPct = +$('dBuy').value;
+    if(dualParams.sellPct < dualParams.buyPct + 10){ dualParams.sellPct = Math.min(65, dualParams.buyPct + 10); }
+    saveDualParams(); syncDualControls(); scheduleDualRecompute();
+  });
+  $('dSell').addEventListener('input', () => {
+    dualParams.sellPct = +$('dSell').value;
+    if(dualParams.buyPct > dualParams.sellPct - 10){ dualParams.buyPct = Math.max(10, dualParams.sellPct - 10); }
+    saveDualParams(); syncDualControls(); scheduleDualRecompute();
+  });
+  $('dBase').addEventListener('input', () => {
+    dualParams.baseWeight = +$('dBase').value / 100;
+    saveDualParams(); syncDualControls(); scheduleDualRecompute();
+  });
+  $('dCash').addEventListener('change', () => {
+    const v = Math.max(0, Math.min(6, +$('dCash').value || 0));
+    dualParams.cashRate = v / 100; saveDualParams(); renderDual();
+  });
+  document.querySelectorAll('#dHealthChips .chip').forEach(b => b.onclick = () => {
+    dualParams.maxHealth = +b.dataset.h; saveDualParams(); renderDual();
+  });
+  document.querySelectorAll('#dualPresets .chip').forEach(b => b.onclick = () => {
+    const map = {
+      rec: {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 0.5},
+      pure: {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 0},
+      strict: {buyPct: 15, sellPct: 50, maxHealth: 2, baseWeight: 0.5},
+      hlv: {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 1},
+    };
+    Object.assign(dualParams, map[b.dataset.preset]); saveDualParams(); renderDual();
+  });
+  $('dualResetBtn').onclick = () => { dualParams = Object.assign({}, DUAL_DEFAULT); saveDualParams(); renderDual(); };
+  document.querySelectorAll('#dualRangeChips .chip').forEach(b => b.onclick = () => { dualRangeYears = +b.dataset.y; renderDual(); });
+  document.querySelectorAll('#poolFilterChips .chip').forEach(b => b.onclick = () => {
+    poolFilter = b.dataset.pf;
+    document.querySelectorAll('#poolFilterChips .chip').forEach(x => x.classList.toggle('on', x === b));
+    renderPoolSignals();
+  });
+  $('poolSignalTbl').addEventListener('click', e => {
+    const bv = e.target.closest('[data-pview]'), bc = e.target.closest('[data-pcalc]');
+    if(bv) openAssetModal(bv.dataset.pview, '10y');
+    else if(bc) openAssetModal(bc.dataset.pcalc);
+  });
+  $('poolAssetChips').addEventListener('click', e => {
+    const b = e.target.closest('[data-ppid]');
+    if(b){ poolPriceSel = b.dataset.ppid; renderPoolPrice(); }
+  });
+  document.querySelectorAll('#poolRangeChips .chip').forEach(b => b.onclick = () => { poolRangeMode = b.dataset.pr === '10y' ? '10y' : +b.dataset.pr; renderPoolPrice(); });
+  $('copyPlanBtn').onclick = async () => {
+    const fs = lastDualStudy ? lastDualStudy.rotFull : null;
+    if(!fs) return;
+    const lines = [`底仓+轮动模拟调仓计划（截至 ${POOL_DATES[POOL_DATES.length - 1]} 收盘，非投资建议）`,
+      `参数：${dualParams.buyPct}%买 / ${dualParams.sellPct}%卖 / 医药消费链最多${dualParams.maxHealth >= 4 ? '不限' : dualParams.maxHealth + '槽'} / 底仓${Math.round(dualParams.baseWeight*100)}%`];
+    if(fs.nextPlan.length) fs.nextPlan.forEach(x => lines.push(`${x.type === 'buy' ? '买入' : '卖出'}：${x.name}（${x.etfCode}），依据 ${x.reason}`));
+    else lines.push('下一交易日无需调仓，继续持有当前槽位。');
+    fs.snap.forEach((s, i) => lines.push(s.cash ? `槽位${i+1}：现金` : `槽位${i+1}：${s.name}（浮盈 ${fmtSignedPct(s.retPct, 1)}，5年分位 ${s.curPct5 != null ? s.curPct5.toFixed(1) : '—'}%）`));
+    let ok = false;
+    try { await navigator.clipboard.writeText(lines.join('\n')); ok = true; } catch(e){
+      const ta = document.createElement('textarea'); ta.value = lines.join('\n'); document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch(_){} document.body.removeChild(ta);
+    }
+    $('copyPlanBtn').textContent = ok ? '已复制计划 ✓' : '复制失败，请手动选中';
+    setTimeout(() => { $('copyPlanBtn').textContent = '复制调仓计划'; }, 2000);
+  };
+  renderDual();
+}
+
+initDual();
 renderOverview();
 renderCheap();
 renderRotation();
