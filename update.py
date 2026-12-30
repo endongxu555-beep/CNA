@@ -28,32 +28,44 @@ def tencent():
         s = j['data']['sz399006']
         return {r[0]: float(r[2]) for r in s.get('day') or s['qfqday']}
 
-def csindex_years(years, code='H30269'):
-    """顺序分年拉取中证指数收盘（并发会被官网限流），带重试与间隔；限流返回空 data 也视为失败重试。"""
+def csindex_spans(code, spans, deadline_s=150, t_start=None):
+    """按 3~4 年区间段拉取中证收盘（比单年 16 次请求快且更少触发限流）；受总时间预算约束，超时留待下次补齐。"""
     out = {}
-    for y in years:
+    if t_start is None:
+        t_start = time.time()
+    for a, b in spans:
+        if time.time() - t_start > deadline_s:
+            print(f'csindex {code} 达到本次时间预算 {deadline_s}s，剩余段留待下次运行补齐')
+            break
         ok = False
-        for attempt in range(4):
+        for attempt in range(3):
             try:
                 j = get(f'https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode={code}'
-                        f'&startDate={y}0101&endDate={y}1231', 'https://www.csindex.com.cn/', timeout=25)
+                        f'&startDate={a}0101&endDate={b}1231', 'https://www.csindex.com.cn/', timeout=14)
                 arr = j.get('data') or []
                 if not arr:
                     raise ValueError('返回空 data（可能限流）')
                 for x in arr:
                     d = x['tradeDate'].replace('-', '')
-                    # 官网年度接口常把上一年 12/31 收盘挂成 YYYY0101 合成行，剔除
                     if x.get('close') and not d.endswith('0101'):
                         out[f'{d[:4]}-{d[4:6]}-{d[6:]}'] = float(x['close'])
                 ok = True
                 break
             except Exception as e:
-                print(f'csindex {code} {y} 第{attempt+1}次失败：{e}')
+                print(f'csindex {code} {a}-{b} 第{attempt+1}次失败：{e}')
                 time.sleep(1.2 * (attempt + 1))
         if not ok:
-            print(f'警告：中证 {code} {y} 年多次抓取失败，本次该年留空（若有缓存会自动保留旧值）')
-        time.sleep(0.32)
+            print(f'警告：中证 {code} {a}-{b} 段本次未取到（缓存有则保留）')
+        time.sleep(0.28)
     return dict(sorted(out.items()))
+
+def csindex_years(years, code='H30269'):
+    """顺序分年拉取中证指数收盘（供主轮动信号等少量年度调用），带短超时重试。"""
+    spans = [(y, y) for y in years]
+    out = csindex_spans(code, spans, deadline_s=60)
+    if not out:
+        raise RuntimeError(f'中证 {code} 年度数据抓取全部失败')
+    return out
 
 def csindex():
     y = dt.datetime.now(BJ).year
@@ -237,22 +249,25 @@ def build_pool(prev_data, h30269_full=None):
         raise RuntimeError('沪深300 交易日历为空，无法构建池矩阵')
     cal_ref = cal_csi
 
+    t_pool0 = time.time()
     def fetch_cs_cached(code, cache_key, also_have=None, always_recent=False):
         old = dict(cached.get(cache_key) or {})
         have = dict(also_have or {})
         have.update(old)
-        # 某年在「腾讯新抓 + 历史缓存」中不足 180 个交易日才向官网补抓；
-        # 官网独有的全收益/红利低波序列每次只补当年收盘即可
-        missing_years = []
-        for y in range(2011, cur_year + 1):
-            cnt = sum(1 for d in have if d.startswith(str(y)))
-            if cnt < 180 or (always_recent and y == cur_year):
-                missing_years.append(y)
+        # 4 年一段检查完整性（完整 4 年约 970 个交易日）；官网独有序列每次再补当年段收盘
+        all_spans = [(2011, 2014), (2015, 2018), (2019, 2022), (2023, cur_year)]
+        need_spans = []
+        for a, b in all_spans:
+            cnt = sum(1 for d in have if a <= int(d[:4]) <= b)
+            threshold = 190 * (b - a + 1)
+            if cnt < threshold or (always_recent and b == cur_year and a <= cur_year):
+                # 当年段只需补最近年份区间，避免每次重拉 4 年
+                need_spans.append((a, b) if not (always_recent and b == cur_year and cnt >= threshold) else (cur_year, cur_year))
         fresh = {}
-        if missing_years:
-            print(f'池内中证 {code} ({cache_key}) 需补抓年份：{missing_years}')
+        if need_spans:
+            print(f'池内中证 {code} ({cache_key}) 需补区间：{need_spans}（已用时 {time.time()-t_pool0:.1f}s）')
             try:
-                fresh = csindex_years(missing_years, code)
+                fresh = csindex_spans(code, need_spans, deadline_s=110, t_start=t_pool0)
             except Exception as e:
                 print(f'中证 {code} 补抓异常：{e}')
         merged = dict(old)
@@ -474,345 +489,6 @@ def build_extra(rows, prev_data=None):
         ph_arr = (pool_data.get('hist') or {}).get('hlv') or []
         h30269_full = {d: v for d, v in zip(pool_data.get('dates') or [], ph_arr) if v is not None}
     except Exception as e:
+        import except_placeholder
         import traceback; traceback.print_exc()
         pool_data = (prev_data or {}).get('pool')
-
-    # 中证红利低波 5 年历史（优先池内官网全量切片，缺失再单独抓官网）
-    trade_cal = set(tasks.get('csi300', (None, {}))[1].keys())
-    if h30269_full:
-        tasks['idx_d_hl'] = ('H30269', {d: v for d, v in h30269_full.items() if (not trade_cal or d in trade_cal)})
-    else:
-        for aid, csi_code, etf_code in [('d_hl', 'H30269', 'sh512890')]:
-            try:
-                dic = csindex_range(csi_code, 2021, dt.datetime.now(BJ).year)
-                if len(dic) < 500:
-                    raise ValueError('中证历史返回过少')
-                if trade_cal:
-                    dic = {k: v for k, v in dic.items() if k in trade_cal}
-                tasks['idx_' + aid] = (csi_code, dic)
-            except Exception as e:
-                print(f'{csi_code} 官网长历史失败，用 ETF 价格替代：{e}')
-
-    # 估值快照（蛋卷）
-    eva = {}
-    try:
-        j = get('https://danjuanfunds.com/djapi/index_eva/dj', 'https://danjuanfunds.com/', timeout=20)
-        for it in j['data']['items']:
-            eva[it['index_code']] = it
-        print(f'估值接口成功：{len(eva)} 个指数')
-    except Exception as e:
-        print('估值接口失败（仅影响 PE/PB 分位展示）：', e)
-
-    # 伦敦金、伦敦银 20 年现货
-    metals = {}
-    for sym in ('XAU', 'XAG'):
-        try:
-            metals[sym] = sina_metal(sym)
-        except Exception as e:
-            print(f'伦敦{sym}抓取失败：{e}')
-
-    # 组装概览卡片
-    overview = []
-    for gkey, gtitle, items in OVERVIEW_GROUPS:
-        for key, title, sub, tcode, mkt in items:
-            if key not in tasks:
-                continue
-            name, dic = tasks[key]
-            s = series_list(dic)
-            if len(s) < 2:
-                continue
-            series['ov_' + key] = s
-            last_d, last_c = s[-1]
-            prev_c = s[-2][1]
-            chg = (last_c / prev_c - 1) * 100
-            yr = last_d[:4]
-            ybase = next((c for d, c in s if d.startswith(yr)), last_c)
-            ytd = (last_c / ybase - 1) * 100
-            overview.append({
-                'key': key, 'group': gkey, 'groupTitle': gtitle, 'name': title,
-                'sub': sub or tcode, 'price': round(last_c, 2), 'date': last_d,
-                'chg': round(chg, 2), 'ytd': round(ytd, 1), 'skey': 'ov_' + key,
-            })
-
-    # 组装贵金属概览 & 金银比
-    metal_cards = []
-    if 'XAU' in metals and 'XAG' in metals:
-        common = sorted(set(metals['XAU']) & set(metals['XAG']))
-        xau_s = [[d, round(metals['XAU'][d], 3)] for d in common][-1250:]
-        xag_s = [[d, round(metals['XAG'][d], 3)] for d in common][-1250:]
-        gsr_s = [[d, round(metals['XAU'][d] / metals['XAG'][d], 3)] for d in common][-1250:]
-        series['xau'] = xau_s; series['xag'] = xag_s; series['gsr'] = gsr_s
-        # 20 年周线序列用于长周期图
-        def weekly(dic):
-            out = {}
-            for d, v in sorted(dic.items()):
-                y, m, _ = d.split('-')
-                wk = dt.date(int(y), int(m), 1).isocalendar()
-                key = f'{wk[0]}-{wk[1]:02d}'
-                out[key] = (d, v)
-            return [[v[0], round(v[1], 3)] for v in out.values()]
-        series_long['xau'] = weekly({d: metals['XAU'][d] for d in common})
-        series_long['xag'] = weekly({d: metals['XAG'][d] for d in common})
-        series_long['gsr'] = weekly({d: metals['XAU'][d] / metals['XAG'][d] for d in common})
-
-        gsr_vals = sorted(metals['XAU'][d] / metals['XAG'][d] for d in common)
-        gsr_cur = metals['XAU'][common[-1]] / metals['XAG'][common[-1]]
-        gsr_prev = metals['XAU'][common[-2]] / metals['XAG'][common[-2]]
-        gsr_pct20 = sum(1 for v in gsr_vals if v <= gsr_cur) / len(gsr_vals) * 100
-        gsr_summary = {
-            'cur': round(gsr_cur, 2), 'prev': round(gsr_prev, 2),
-            'chg': round((gsr_cur / gsr_prev - 1) * 100, 2),
-            'pct20y': round(gsr_pct20, 1),
-            'p10': round(quant(gsr_vals, .10), 1), 'p25': round(quant(gsr_vals, .25), 1),
-            'med': round(quant(gsr_vals, .50), 1), 'p75': round(quant(gsr_vals, .75), 1),
-            'p90': round(quant(gsr_vals, .90), 1), 'date': common[-1],
-        }
-        for key, name, dic in [('xau', '伦敦金（现货黄金）', {d: metals['XAU'][d] for d in common}),
-                               ('xag', '伦敦银（现货白银）', {d: metals['XAG'][d] for d in common})]:
-            s = series[key]
-            metal_cards.append({
-                'key': key, 'name': name, 'sub': '美元/盎司 · 截至抓取时点', 'price': round(s[-1][1], 2),
-                'date': s[-1][0], 'chg': round((s[-1][1] / s[-2][1] - 1) * 100, 2), 'skey': key, 'isMetal': True,
-            })
-        metal_cards.insert(2, {
-            'key': 'gsr', 'name': '金银比（金 ÷ 银）', 'sub': f"20年分位 {round(gsr_pct20)}% · 越高代表银相对金越便宜",
-            'price': round(gsr_cur, 2), 'date': common[-1], 'chg': round((gsr_cur / gsr_prev - 1) * 100, 2),
-            'skey': 'gsr', 'isRatio': True,
-        })
-        # 国内黄金/白银场内工具卡片
-        for ec, label in [('sh518880', '黄金ETF（人民币场内）'), ('sz161226', '白银LOF（人民币场内）')]:
-            if 'etf_' + ec in tasks:
-                _, dic = tasks['etf_' + ec]
-                s = series_list(dic)
-                if len(s) >= 2:
-                    series['ov_' + ec] = s
-                    metal_cards.append({
-                        'key': ec, 'name': label, 'sub': 'ETF/LOF' if '161226' not in ec else '期货LOF · 注意场内溢价',
-                        'price': round(s[-1][1], 3), 'date': s[-1][0],
-                        'chg': round((s[-1][1] / s[-2][1] - 1) * 100, 2), 'skey': 'ov_' + ec,
-                        'warn': '场内价格可能高于基金净值（溢价），下单前先核对基金公司最新净值。' if '161226' in ec else '',
-                    })
-    else:
-        gsr_summary = None
-
-    # 组装便宜资产卡片
-    assets = []
-    for aid, name, cat, etf_code, eva_code, vm, src in ASSET_DEFS:
-        etf_t = tasks.get('etf_' + etf_code)
-        idx_t = tasks.get('idx_' + aid)
-        if not etf_t or not idx_t:
-            print(f'资产 {name} 缺少价格序列，跳过')
-            continue
-        etf_dic = etf_t[1]; idx_dic = idx_t[1]
-        es = series_list(etf_dic)
-        cur_idx = list(sorted(idx_dic.items()))
-        closes = [v for _, v in cur_idx]
-        etf_now = es[-1][1]
-        m = metrics(closes)
-        skey = 'asset_' + aid
-        series[skey] = series_list(idx_dic)
-        ev = eva.get(eva_code, {})
-        pe = ev.get('pe') or None
-        pb = ev.get('pb') or None
-        pe_pct = round(ev['pe_percentile'] * 100, 1) if ev.get('pe_percentile') is not None else None
-        pb_pct = round(ev['pb_percentile'] * 100, 1) if ev.get('pb_percentile') is not None else None
-        div_y = round(ev['yeild'] * 100, 2) if ev.get('yeild') else None
-        # 默认综合便宜分位（越低越便宜）
-        if vm == 'PB':
-            parts = [(0.65, pb_pct), (0.35, m['pricePct5y'])]
-        else:
-            parts = [(0.50, pe_pct), (0.20, pb_pct), (0.30, m['pricePct5y'])]
-        valid_w = sum(w for w, v in parts if v is not None)
-        score = round(sum(w * v for w, v in parts if v is not None) / valid_w, 1) if valid_w else m['pricePct5y']
-        label, tone = score_label(score)
-
-        s5 = sorted(closes[-1250:])
-        tiers = []
-        for p, lb, wt in [(.30, '近5年30%分位', 30), (.15, '近5年15%分位', 40), (.05, '近5年5%分位', 30)]:
-            tp = quant(s5, p)
-            tiers.append({
-                'label': lb, 'idxPrice': round(tp, 2), 'etfPrice': round(etf_now * tp / m['cur'], 3),
-                'awayPct': round((tp / m['cur'] - 1) * 100, 1), 'hit': m['cur'] <= tp, 'wt': wt,
-            })
-        note = ''
-        if cat == '红利':
-            note = '红利资产股息率尚可，但 PE 历史分位偏高：利率下行使估值中枢抬升，别只看绝对 PE 低就追。'
-        elif aid == 'a_cyb':
-            note = '创业板 PE 分位很低，但轮动比值信号看的是创业板相对红利的强弱——估值便宜不等于相对趋势已反转。'
-        elif aid == 'a_star':
-            note = '科创50 PE 分位与 PB 分位差异大：盈利基数/成分结构影响 PE，请结合 PB 与价格分位看。'
-        elif vm == 'PB':
-            note = '证券/银行等强周期行业盈利波动大，PB（市净率）分位通常比 PE 分位更可靠。'
-        elif cat == '港股海外' and aid in ('h_spx', 'h_ndx'):
-            note = '海外指数 PE 分位统计窗口与 A 股不同，已同时参考 PB 分位与近 5 年价格分位；跨境 ETF 注意场内溢价与汇率风险。'
-        elif cat == '港股海外':
-            note = '跨境/港股资产受汇率与境外市场时段影响，场内 QDII ETF 注意限购导致的溢价。'
-
-        assets.append({
-            'id': aid, 'name': name, 'cat': cat, 'etfCode': etf_code[2:], 'etfName': etf_t[0],
-            'etfPrice': etf_now, 'etfDate': es[-1][0], 'cur': round(m['cur'], 2), 'skey': skey,
-            'pe': round(pe, 2) if pe else None, 'pePct': pe_pct, 'pb': round(pb, 2) if pb else None,
-            'pbPct': pb_pct, 'div': div_y, 'vm': vm, 'score': score, 'label': label, 'tone': tone,
-            'pricePct5y': m['pricePct5y'], 'ma250': round(m['ma250'], 2), 'high1y': round(m['high1y'], 2),
-            'ddHigh': m['ddHigh'], 'vol': m['vol'], 'mdd5y': m['mdd5y'], 'tiers': tiers, 'note': note,
-        })
-
-    # 黄金、白银资产卡片（用现货历史与趋势/金银比逻辑）
-    if 'XAU' in metals and 'XAG' in metals:
-        # 黄金：按近1年高点回撤 20%/30%/40% 三档
-        g_tiers = []
-        xau_closes = [metals['XAU'][d] for d in common]
-        mg = metrics(xau_closes)
-        etf_au = tasks.get('etf_sh518880')
-        etf_au_now = series_list(etf_au[1])[-1][1] if etf_au else None
-        if etf_au_now:
-            for dd, wt in [(20, 30), (30, 40), (40, 30)]:
-                tp = mg['high1y'] * (1 - dd / 100)
-                g_tiers.append({
-                    'label': f'近1年高点回撤{dd}%', 'idxPrice': round(tp, 1),
-                    'etfPrice': round(etf_au_now * tp / mg['cur'], 3),
-                    'awayPct': round((tp / mg['cur'] - 1) * 100, 1), 'hit': mg['cur'] <= tp, 'wt': wt,
-                })
-            assets.append({
-                'id': 'm_gold', 'name': '黄金（伦敦金）', 'cat': '贵金属', 'etfCode': '518880',
-                'etfName': etf_au[0], 'etfPrice': etf_au_now, 'etfDate': series_list(etf_au[1])[-1][0],
-                'cur': round(mg['cur'], 1), 'skey': 'xau', 'pe': None, 'pePct': None, 'pb': None, 'pbPct': None,
-                'div': None, 'vm': None, 'score': None, 'label': '深度回撤区 · 跌破年线', 'tone': 'blue',
-                'pricePct5y': mg['pricePct5y'], 'ma250': round(mg['ma250'], 1), 'high1y': round(mg['high1y'], 1),
-                'ddHigh': mg['ddHigh'], 'vol': mg['vol'], 'mdd5y': mg['mdd5y'], 'tiers': g_tiers,
-                'isMetal': 'gold',
-                'note': '黄金无 PE 估值，买点看趋势与回撤：现价较 1 月高点已回撤超 30% 并跌破 250 日均线，但 5 年价格分位仍不低。左侧按回撤档分批，右侧可等重新站稳年线（MA250）再考虑。',
-            })
-        # 白银：按近5年 40%/25%/10% 分位 + 金银比参考
-        xag_closes = [metals['XAG'][d] for d in common]
-        ms = metrics(xag_closes)
-        etf_ag = tasks.get('etf_sz161226')
-        if etf_ag and gsr_summary:
-            etf_ag_now = series_list(etf_ag[1])[-1][1]
-            s5 = sorted(xag_closes[-1250:])
-            a_tiers = []
-            for p, wt in [(.40, 30), (.25, 40), (.10, 30)]:
-                tp = quant(s5, p)
-                a_tiers.append({
-                    'label': f'近5年{int(p*100)}%分位', 'idxPrice': round(tp, 2),
-                    'etfPrice': round(etf_ag_now * tp / ms['cur'], 3),
-                    'awayPct': round((tp / ms['cur'] - 1) * 100, 1), 'hit': ms['cur'] <= tp, 'wt': wt,
-                })
-            assets.append({
-                'id': 'm_silver', 'name': '白银（伦敦银）', 'cat': '贵金属', 'etfCode': '161226',
-                'etfName': etf_ag[0], 'etfPrice': etf_ag_now, 'etfDate': series_list(etf_ag[1])[-1][0],
-                'cur': round(ms['cur'], 2), 'skey': 'xag', 'pe': None, 'pePct': None, 'pb': None, 'pbPct': None,
-                'div': None, 'vm': None, 'score': None, 'label': '金银比偏高 · 绝对分位不低', 'tone': 'mid',
-                'pricePct5y': ms['pricePct5y'], 'ma250': round(ms['ma250'], 2), 'high1y': round(ms['high1y'], 2),
-                'ddHigh': ms['ddHigh'], 'vol': ms['vol'], 'mdd5y': ms['mdd5y'], 'tiers': a_tiers,
-                'isMetal': 'silver', 'gsr': gsr_summary,
-                'note': f"金银比 {gsr_summary['cur']} 处于近 20 年 {gsr_summary['pct20y']:.0f}% 分位，说明白银相对黄金偏便宜；但白银较 1 月高点暴跌后仍处近 5 年价格 {ms['pricePct5y']:.0f}% 分位，且年化波动率远高于黄金，仓位宜轻。161226 为期货 LOF，场内常溢价，务必先核对净值。",
-            })
-
-    try:
-        series10 = build_series10(tasks, metals, h30269_full)
-        print(f'近10年周线序列完成：{len(series10)} 条')
-    except Exception as e:
-        print('近10年周线序列构建失败：', e)
-        series10 = (prev_data or {}).get('series10') or {}
-
-    return overview, metal_cards, gsr_summary, assets, series, series_long, series10, pool_data
-
-def main():
-    # 读取上一次已提交的数据，用于判断本次运行是否出现新信号
-    prev_pos, prev_sd = None, None
-    data_file = HERE / 'data.js'
-    prev = {}
-    if data_file.exists():
-        try:
-            txt = data_file.read_text(encoding='utf-8')
-            prev = json.loads(txt[len('window.DATA='):].rstrip(';'))
-            prev_pos, prev_sd = prev.get('pos'), prev.get('signalDate')
-        except Exception as e:
-            print('读取旧 data.js 失败（忽略）：', e)
-
-    c = fetch('创业板指', [('腾讯', tencent), ('东方财富', lambda: eastmoney('0.399006'))])
-    try:
-        h = fetch('红利低波', [('中证官网', csindex), ('东方财富', lambda: eastmoney('2.H30269'))])
-    except Exception as e:
-        print('中证新数据全部失败，尝试复用旧 data.js 中的红利低波数据：', e)
-        old_file = HERE / 'data.js'
-        if not old_file.exists():
-            raise
-        prev = json.loads(old_file.read_text(encoding='utf-8')[len('window.DATA='):].rstrip(';'))
-        h = {r[0]: r[2] for r in prev.get('rows', [])}
-        if not h:
-            raise
-
-    # 盘中手动运行时剔除当天未收盘的数据，避免把盘中价当收盘价
-    now = dt.datetime.now(BJ)
-    today = now.strftime('%Y-%m-%d')
-    if now.hour < 16:
-        if today in c:
-            del c[today]
-            print(f'当前北京时间 {now:%H:%M} 尚未收盘，已剔除 {today} 盘中数据')
-        if today in h:
-            del h[today]
-
-    rows = [[d, c[d], h[d]] for d in sorted(c.keys() & h.keys())]
-    if not rows:
-        raise RuntimeError('两个指数没有共同交易日')
-
-    sd, pos, fresh = position(rows)
-    is_new_signal = (prev_pos is not None and (pos != prev_pos or sd != prev_sd))
-
-    try:
-        overview, metal_cards, gsr_summary, assets, series, series_long, series10, pool_data = build_extra(rows, prev)
-        print(f'扩展数据完成：概览 {len(overview)} 卡，贵金属 {len(metal_cards)} 卡，买点资产 {len(assets)} 个，池 {len((pool_data or {}).get("items") or [])} 个')
-    except Exception as e:
-        import traceback; traceback.print_exc()
-        # 扩展抓取整体异常时优先保留上一份有效数据，避免网站出现空卡片
-        overview = prev.get('overview') or []
-        metal_cards = prev.get('metalCards') or []
-        gsr_summary = prev.get('gsr')
-        assets = prev.get('assets') or []
-        series = prev.get('series') or {}
-        series_long = prev.get('seriesLong') or {}
-        series10 = prev.get('series10') or {}
-        pool_data = prev.get('pool')
-
-    data = {
-        'updated': now.strftime('%Y-%m-%d %H:%M'),
-        'pos': pos,
-        'signalDate': sd,
-        'rows': rows,
-        'overview': overview,
-        'metalCards': metal_cards,
-        'gsr': gsr_summary,
-        'assets': assets,
-        'series': series,
-        'seriesLong': series_long,
-        'series10': series10,
-        'pool': pool_data,
-    }
-    payload = 'window.DATA=' + json.dumps(data, ensure_ascii=False, separators=(',', ':')) + ';'
-    data_file.write_text(payload, encoding='utf-8')
-
-    d, a, b = rows[-1]
-    x = a / b
-    event = {
-        'is_new_signal': is_new_signal,
-        'pos': pos,
-        'signalDate': sd,
-        'lastDate': d,
-        'x': round(x, 4),
-        'prevPos': prev_pos,
-    }
-    (HERE / 'signal_event.json').write_text(json.dumps(event, ensure_ascii=False), encoding='utf-8')
-    print(f'{d} 收盘比值 {x:.4f}，当前按规则持有：{pos}（信号日 {sd}），本次是否新信号：{is_new_signal}；data.js 大小 {len(payload)//1024}KB')
-    if PAGE.exists() and not os.environ.get('CI'):
-        webbrowser.open(PAGE.as_uri())
-
-if __name__ == '__main__':
-    try:
-        main()
-    except Exception as e:
-        print(e)
-        if sys.stdin and sys.stdin.isatty():
-            input('按回车关闭')
-        sys.exit(1)
