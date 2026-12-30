@@ -1,0 +1,143 @@
+        <button class="tbtn" data-r="250">近1年</button>
+        <button class="tbtn" data-r="1250">近5年</button>
+        <button class="tbtn on" data-r="long">近20年</button>
+      </div>
+    </div>
+    <div id="gsrBox"></div>
+    <small>虚线从左到右分别对应近 20 年金银比的 25% 分位、中位数（50%）与 75% 分位。比值高于 75% 分位时，历史上白银相对黄金通常处于偏便宜一侧，但比例关系可能长期偏离。</small>
+  </section>
+
+  <h2>当前便宜度较高的资产（自动排序前 6） <button class="btn sm" id="goAllCheap">查看全部 21 类资产买点 →</button></h2>
+  <div class="grid agrid" id="topCheapGrid"></div>
+</div>
+
+<div class="view" id="v-cheap" hidden>
+  <div class="infobox">
+    <b>怎么用这一页：</b>“便宜”不等于马上涨，也不等于不会继续跌。权益类默认把 <b>PE 分位 50% + PB 分位 20% + 近 5 年价格分位 30%</b> 合成一个“便宜分”（0–100，<b>分数越低越便宜</b>；证券/银行等强周期行业默认以 PB 为主）。你可以点下面“调整便宜分权重”改成自己的偏好。每张卡片里的参考买点由真实历史行情计算，可直接打开测算份额。
+    <div style="margin-top:8px">想看「低买高卖轮动」的纪律模拟（非估值分批）？去 <button class="btn sm ghost" onclick="switchView('dual')">双账户模拟盘 →</button></div>
+  </div>
+  <section class="card">
+    <div class="row">
+      <input id="searchBox" placeholder="搜索名称或 ETF 代码，如：医药 / 512880" style="flex:1;min-width:210px">
+      <select id="sortSel">
+        <option value="score">排序：便宜分（低到高）</option>
+        <option value="pePct">排序：PE 分位（低到高）</option>
+        <option value="pbPct">排序：PB 分位（低到高）</option>
+        <option value="pricePct5y">排序：近5年价格分位（低到高）</option>
+        <option value="pricePct10y">排序：近10年价格分位（低到高）</option>
+        <option value="ddHigh">排序：距1年高点回撤（深到浅）</option>
+      </select>
+    </div>
+    <div class="chips" id="catChips">
+      <button class="chip on" data-cat="all">全部</button>
+      <button class="chip" data-cat="opp">只看便宜区/偏低</button>
+      <button class="chip" data-cat="宽基">宽基</button>
+      <button class="chip" data-cat="红利">红利</button>
+      <button class="chip" data-cat="港股海外">港股海外</button>
+      <button class="chip" data-cat="行业">行业</button>
+      <button class="chip" data-cat="贵金属">贵金属</button>
+    </div>
+    <details class="panel" id="wPanel">
+      <summary>调整“便宜分”权重（实时重算全部权益类资产排序）</summary>
+      <div class="chips" style="margin-top:8px">
+        <button class="chip" data-preset="default">默认均衡</button>
+        <button class="chip" data-preset="val">更看重估值 PE/PB</button>
+        <button class="chip" data-preset="pb">更看重 PB（防周期陷阱）</button>
+        <button class="chip" data-preset="price">只看价格位置</button>
+      </div>
+      <div id="wSliders">
+        <label>PE 分位权重 <b id="wPeV">50</b>% <input id="wPe" type="range" min="0" max="100" value="50" style="width:100%"></label>
+        <label>PB 分位权重 <b id="wPbV">20</b>% <input id="wPb" type="range" min="0" max="100" value="20" style="width:100%"></label>
+        <label>价格分位权重 <b id="wPrV">30</b>% <input id="wPr" type="range" min="0" max="100" value="30" style="width:100%"></label>
+      </div>
+      <small>调整权重仅在你的浏览器里实时计算，不改变定时抓取数据。黄金、白银无 PE/PB，不参与权重调整，排在贵金属分类里按各自逻辑展示。</small>
+    </details>
+    <div class="meta" id="cheapCount" style="margin:4px 0 8px"></div>
+    <div class="grid agrid" id="assetGrid"></div>
+  </section>
+  <section class="card">
+    <h3>参考买点的计算依据与局限（先看再动手）</h3>
+    <ul>
+      <li><b>权益类三档价</b>：取该指数（或现货）<b>近 5 年每日收盘价的 30% / 15% / 5% 分位</b>。若某档参考价已高于现价，说明现价本来就低于这一历史分位、该档条件已经满足（已标“已触发”），不要把它当成低于现价的挂单价位。</li>
+      <li><b>ETF 参考价折算</b>：按「场内 ETF 现价 × 档位指数点位 ÷ 当前指数点位」等比例折算（假设跟踪误差与汇率不变），保留到 0.001 元方便对照条件单，实际成交价以盘口为准。</li>
+      <li><b>黄金三档价</b>：按近 1 年最高收盘价回撤 <b>20% / 30% / 40%</b> 计算。近 20 年伦敦金最大回撤约 45%（2008、2011–2015 都出现过 30%–45% 回撤），所以设了 40% 这一极端档。右侧思路可看年线（MA250）重新站稳后再行动。</li>
+      <li><b>白银三档价</b>：取近 5 年价格 <b>40% / 25% / 10% 分位</b>（白银波动远大于黄金，且刚从暴涨高点暴跌，用高点回撤容易失真）。同时参考金银比分位。161226 是跟踪白银期货的 LOF，<b>场内价格可能大幅高于净值（溢价）</b>，买前务必用「投资计算 → 溢价率速算」自查。</li>
+      <li><b>历史分位不代表未来</b>：成分股盈利会增长或衰退、指数编制规则会调整，过去 5 年的便宜价位以后未必还会到；若市场中枢抬升，死等最低档可能一直踏空——这也是为什么要分批和首笔策略一起看。</li>
+    </ul>
+  </section>
+</div>
+
+<div class="view" id="v-dual" hidden>
+  <div class="infobox" style="margin-top:0">
+    <b>这个模块在做什么：</b>把你的设想拆成两个账户——<b>底仓</b>长期拿红利低波全收益（吃分红与慢牛趋势），<b>增强仓</b>分 4 个槽位在 12 个 A 股指数里做「跌到 5 年价格分位低位才买、涨回中位附近才卖」的轮动（不够便宜就持币）。下面所有参数都可以拖动，<b>近 10 年回测、当前模拟持仓与明日调仓计划会实时重算</b>。
+  </div>
+  <div class="grid dgrid" id="dualKpis" style="margin-top:10px"></div>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">策略参数实验台（改动即时重算）</h3><button class="tbtn" id="dualResetBtn">恢复推荐默认</button></div>
+    <div class="chips" id="dualPresets" style="margin-top:8px">
+      <button class="chip" data-preset="rec">推荐：20买50卖 · 限2槽 · 50%底仓</button>
+      <button class="chip" data-preset="pure">纯轮动：0%底仓</button>
+      <button class="chip" data-preset="strict">严格低买：15买50卖</button>
+      <button class="chip" data-preset="hlv">对照：100%红利低波</button>
+    </div>
+    <div class="grid g3" style="margin-top:6px">
+      <label style="margin:0">买入线：5年价格分位 &lt; <b id="dBuyV">20</b>%<input id="dBuy" type="range" min="10" max="30" step="1" value="20" style="width:100%"><small>越低越苛刻。15%会漏掉浅坑快钱，放宽到30%回撤明显变大</small></label>
+      <label style="margin:0">卖出线：5年价格分位 ≥ <b id="dSellV">50</b>%<input id="dSell" type="range" min="35" max="65" step="1" value="50" style="width:100%"><small>涨回历史中间区域卖，比死等固定涨幅更少锁死槽位</small></label>
+      <label style="margin:0">红利低波底仓比例：<b id="dBaseV">50</b>%<input id="dBase" type="range" min="0" max="100" step="5" value="50" style="width:100%"><small>剩余比例给下方 4 个轮动槽位，按月再平衡</small></label>
+    </div>
+    <div class="row" style="justify-content:flex-start;gap:20px;flex-wrap:wrap;margin-top:12px">
+      <div class="row" style="gap:8px"><span style="font-size:13px">医药/医疗/消费链最多同时占槽：</span><span class="chips" id="dHealthChips" style="margin:0">
+        <button class="chip" data-h="1">1槽</button><button class="chip on" data-h="2">2槽（防扎堆）</button><button class="chip" data-h="3">3槽</button><button class="chip" data-h="4">不限</button>
+      </span></div>
+      <label style="display:flex;align-items:center;gap:6px;margin:0">闲置现金年化 <input id="dCash" type="number" min="0" max="6" step="0.5" value="2" style="width:72px"> %</label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">历史模拟净值对比（所选区间起点 = 1.00）</h3>
+      <div class="chips" id="dualRangeChips" style="margin:0">
+        <button class="chip" data-y="3">近3年</button><button class="chip" data-y="5">近5年</button><button class="chip on" data-y="10">近10年</button>
+      </div>
+    </div>
+    <div id="dualChartWrap"></div>
+    <div class="scroll"><table id="dualMetricsTbl" class="nowrap"></table></div>
+    <div class="row" style="margin-top:8px;align-items:flex-start"><small id="dualTradeSum" style="flex:1;min-width:220px"></small><small id="dualRangeDates"></small></div>
+    <details class="panel" style="margin-top:10px"><summary>展开看逐年收益对比</summary><div class="scroll"><table id="dualYearlyTbl" class="nowrap"></table></div></details>
+  </section>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">当前模拟 4 槽持仓与下一交易日计划</h3><button class="btn sm ghost" id="copyPlanBtn">复制调仓计划</button></div>
+    <div class="infobox" id="dualNextPlan" style="margin:10px 0"></div>
+    <div class="grid dgrid" id="dualSlots"></div>
+    <small style="display:block;margin-top:8px">纸面模拟口径：4 个槽位初始各占 1/4 资金，信号在收盘确认、下一交易日收盘成交，单边手续费万 5，同一资产最多占 1 槽。模拟自 2016 年 3 月连续跑至今（与回测曲线同源），用来检验纪律本身，不是你的真实账户。</small>
+  </section>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">观察池 12 指数买卖信号灯</h3><span class="mute" id="poolSigDate" style="font-size:12px"></span></div>
+    <div class="chips" id="poolFilterChips">
+      <button class="chip on" data-pf="all">全部（按5年分位从低到高）</button>
+      <button class="chip" data-pf="buy">只看买入线以下</button>
+      <button class="chip" data-pf="宽基">宽基</button>
+      <button class="chip" data-pf="红利金融">红利金融</button>
+      <button class="chip" data-pf="医药消费链">医药消费链</button>
+    </div>
+    <div class="scroll"><table id="poolSignalTbl" class="nowrap"></table></div>
+    <small>参考价按「ETF 现价 × 分位点位 ÷ 指数现价」折算，未计分红与跟踪误差；进度条上两条细线分别是当前买入线与卖出线。点「10年图」直接看该指数近 10 年日线与分位带，点「测算」算分批份额。</small>
+  </section>
+
+  <section class="card">
+    <div class="row"><h3 style="margin:0">近 10 年价格走势与分位带</h3>
+      <div class="chips" id="poolRangeChips" style="margin:0">
+        <button class="chip" data-pr="250">近1年</button><button class="chip" data-pr="750">近3年</button><button class="chip" data-pr="1250">近5年</button><button class="chip on" data-pr="10y">近10年</button>
+      </div>
+    </div>
+    <div class="chips" id="poolAssetChips"></div>
+    <div class="m2" id="poolPriceStats" style="grid-template-columns:repeat(auto-fit,minmax(155px,1fr));margin:10px 0"></div>
+    <div id="poolPriceChart"></div>
+    <small>绿色 / 灰色 / 红色虚线分别为当前所选区间 25% / 50% / 75% 分位价位；近3年、近5年、近10年视图附蓝色 MA250 年线虚线。鼠标（或手指）在图上滑动可查看任意日期点位。</small>
+  </section>
+
+  <section class="card">
+    <h3>必须知道的局限（亏钱往往不是因为规则不好，而是拿不住）</h3>
+    <ul>
