@@ -1,152 +1,245 @@
       for(const s2 of slots) if(s2.a >= 0){ held.add(s2.a); if(isHealth[s2.a]) nh++; }
-      for(const [a, fr, px] of sells){
-        const si = slots.findIndex(s2 => s2.a === a);
-        if(si < 0) continue;
-        const pos = slots[si], pnl = px / pos.px - 1;
-        cash += pos.fr * px * (1 - FEE);
-        closed.push({asset: POOL[a].id, buyDate: pos.dt, sellDate: ds[i], pnl});
-        events.push({date: ds[i], side: 'sell', asset: POOL[a].id, pnl});
-        slots[si] = {a: -1, fr: 0, px: 0, dt: '', val: 0};
-        held.delete(a); if(isHealth[a]) nh--;
+      let bestA = -1, bestV = Infinity;
+      for(let a = 0; a < K; a++){
+        const v = pctMat[a][j];
+        if(v == null || v >= buyP || held.has(a)) continue;
+        if(isHealth[a] && nh >= maxH) continue;
+        if(v < bestV){ bestV = v; bestA = a; }
       }
-      for(const a of buys){
-        if(held.has(a) || (isHealth[a] && nh >= maxHealth)) continue;
-        let si = slots.findIndex(s2 => s2.a < 0);
-        if(si < 0) break;
-        const frac = Math.min(cash / N, 1);
-        if(frac <= 0.005) continue;
-        cash -= frac * (1 + FEE);
-        const px = priceOf(i, a);
-        slots[si] = {a, fr: frac, px, dt: ds[i], val: frac * px};
-        held.add(a); if(isHealth[a]) nh++;
-        events.push({date: ds[i], side: 'buy', asset: POOL[a].id, pct: lastPcts[a]});
+      if(bestA >= 0){
+        const p = closesMat[bestA][i];
+        sl.sh = sl.cash / (p * (1 + FEE));
+        sl.cash = 0; sl.a = bestA; sl.ei = i;
+        dayEvents.push({type: 'buy', name: POOL_ITEMS[bestA].name, price: p});
       }
     }
-    cash *= growth;
-    const vals = slots.map(s2 => s2.a < 0 ? 0 : s2.fr * priceOf(i, s2.a));
-    curve.push(vals.reduce((x, y) => x + y, 0) + cash);
-    if(i % 21 === 0 || i === n - 1){
-      cashShareSum += curve.length ? cash / curve[curve.length - 1] : 0; cashShareN++;
+    if(dayEvents.length) events.push({date: POOL_DATES[i], items: dayEvents});
+    if(record){
+      let totC = 0, totE = 0;
+      for(const sl of slots){
+        const val = sl.a < 0 ? sl.cash : sl.sh * closesMat[sl.a][i];
+        totE += val; if(sl.a < 0) totC += sl.cash;
+      }
+      curve[i - s0] = totE; cashShare[i - s0] = totE > 0 ? totC / totE : 0;
     }
-    // 收盘后记录次日计划用的分位与信号
-    lastPcts = P[i].map(v => v == null ? -1 : v);
   }
-  // 期末快照（收盘后持仓 + 次日开盘前信号预判：若明日收盘触发，则需执行的调仓）
-  const iEnd = n - 1, cashNow = (() => {
-    const lastTotal = curve[curve.length - 1];
-    return lastTotal - slots.reduce((s, x) => s + x.val, 0);
-  })();
-  // 用期末净值回推 cash 权重
-  const cashFrac = Math.max(0, Math.min(1, cashShareLast(slots, curve)));
-  const snap = slots.map(s2 => {
-    if(s2.a < 0) return {cash: true, pct: null};
-    const p = POOL_ITEMS[s2.a].pct5[iEnd];
-    return {cash: false, a: s2.a, id: POOL[s2.a].id, name: POOL_ITEMS[s2.a].name, group: POOL_ITEMS[s2.a].group,
-            buyDate: s2.dt, pnl: priceOf(iEnd, s2.a) / s2.px - 1, holdDays: iEnd - lowerBound(ds, s2.dt),
-            pct: p, sellIn: p >= sellPct ? 0 : sellPct - p};
-  });
-  // 次日计划（按 iEnd 收盘信号推演，若明日收盘仍维持当前分位）
-  let nhEnd = 0, heldEnd = new Set();
-  for(const s2 of slots) if(s2.a >= 0){ heldEnd.add(s2.a); if(isHealth[s2.a]) nhEnd++; }
-  const pEnd = POOL_ITEMS.map(it => it.pct5[iEnd]);
-  const plan = [];
-  slots.forEach((s2, idx) => {
-    if(s2.a >= 0 && pEnd[s2.a] != null && pEnd[s2.a] >= sellPct){
-      plan.push({side: '卖出', slot: idx + 1, id: POOL[s2.a].id, name: POOL_ITEMS[s2.a].name,
-                 reason: '5年分位 ' + pEnd[s2.a].toFixed(1) + '% ≥ 卖线 ' + sellPct + '%', pnl: s2.pnl !== undefined ? priceOf(iEnd, s2.a) / s2.px - 1 : 0});
+  for(let i = s0; i < POOL_DATES.length; i++) step(i, true);
+
+  // 推演“下一交易日按最近收盘信号执行”的计划（不改模拟净值）
+  const j = POOL_DATES.length - 1;
+  const nextPlan = [];
+  const simSlots = slots.map(sl => Object.assign({}, sl));
+  for(const sl of simSlots){
+    if(sl.a >= 0){
+      const v = pctMat[sl.a][j];
+      if(v != null && v >= sellP){
+        nextPlan.push({type: 'sell', name: POOL_ITEMS[sl.a].name, etfCode: POOL_ITEMS[sl.a].etfCode, reason: `5年分位 ${v.toFixed(1)}% ≥ 卖出线 ${sellP}%`});
+        sl.a = -1;
+      }
     }
+  }
+  for(const sl of simSlots){
+    if(sl.a >= 0) continue;
+    const held = new Set(); let nh = 0;
+    for(const s2 of simSlots) if(s2.a >= 0){ held.add(s2.a); if(isHealth[s2.a]) nh++; }
+    let bestA = -1, bestV = Infinity;
+    for(let a = 0; a < K; a++){
+      const v = pctMat[a][j];
+      if(v == null || v >= buyP || held.has(a)) continue;
+      if(isHealth[a] && nh >= maxH) continue;
+      if(v < bestV){ bestV = v; bestA = a; }
+    }
+    if(bestA >= 0){
+      nextPlan.push({type: 'buy', name: POOL_ITEMS[bestA].name, etfCode: POOL_ITEMS[bestA].etfCode, reason: `5年分位 ${bestV.toFixed(1)}% < 买入线 ${buyP}%`});
+      sl.a = bestA;
+    }
+  }
+
+  const snap = slots.map(sl => {
+    if(sl.a < 0) return {cash: true};
+    const a = sl.a, pNow = closesMat[a][POOL_DATES.length - 1];
+    const pIn = closesMat[a][sl.ei];
+    return {cash: false, id: POOL_ITEMS[a].id, aid: POOL_ITEMS[a].aid, name: POOL_ITEMS[a].name, etfCode: POOL_ITEMS[a].etfCode,
+      buyDate: POOL_DATES[sl.ei], holdDays: POOL_DATES.length - sl.ei, retPct: (pNow / pIn - 1) * 100,
+      curPct5: getPoolPct5(POOL_ITEMS[a].id)[POOL_DATES.length - 1]};
   });
-  const soldA = new Set(plan.map(x => POOL_ITEMS.findIndex(it => it.id === x.id)));
-  const nhAfter = nhEnd - [...soldA].filter(a => isHealth[a]).length;
-  let freeN = slots.filter(s2 => s2.a < 0).length + plan.length;
-  const cand = [];
-  POOL_ITEMS.forEach((it, a) => {
-    const p = pEnd[a];
-    if(p == null || p >= buyPct || heldEnd.has(a) || soldA.has(a)) return;
-    cand.push([p, a]);
-  });
-  cand.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-  for(const [p, a] of cand){
-    if(freeN <= 0) break;
-    if(isHealth[a] && nhAfter + 1 > maxHealth) continue;
-    plan.push({side: '买入', id: POOL[a].id, name: POOL[a].name,
-               reason: '5年分位 ' + p.toFixed(1) + '% < 买线 ' + buyPct + '%' + (isHealth[a] ? '（医药消费链占 1 槽）' : '')});
-    if(isHealth[a]) nhAfter++;
-    freeN--;
-  }
-  return {curve, cashShare: cashShareN ? cashShareSum / cashShareN : 0, closed, events, snap,
-          cashFrac, nextPlan: plan};
-}
-function cashShareLast(slots, curve){
-  const invested = slots.reduce((s, x) => s + x.val, 0);
-  const total = curve[curve.length - 1] || 1;
-  return Math.max(0, 1 - invested / total);
-}
-function normSlice(curve, ds, startISO, endISO){
-  const a = lowerBound(ds, startISO), b = Math.min(upperBound(ds, endISO) - 1, curve.length - 1);
-  if(b <= a || a < 0 || a >= curve.length) return {dates: [], values: []};
-  const base = curve[a];
-  return {dates: ds.slice(a, b + 1), values: curve.slice(a, b + 1).map(v => v / base)};
-}
-function blendMonthlyCurve(rotNorm, hlvNorm, wBase, dates){
-  // 月初将权重恢复为 wBase 底仓 / (1-wBase) 轮动，月内随各自净值漂移
-  const out = [wBase + (1 - wBase)];
-  let bw = wBase, rw = 1 - wBase;
-  for(let i = 1; i < dates.length; i++){
-    const prevM = dates[i - 1].slice(0, 7), curM = dates[i].slice(0, 7);
-    if(curM !== prevM){ bw = wBase; rw = 1 - wBase; }
-    bw *= hlvNorm.values[i] / hlvNorm.values[i - 1];
-    rw *= rotNorm.values[i] / rotNorm.values[i - 1];
-    out.push(bw + rw);
-  }
-  return {dates: dates.slice(), values: out};
-}
-// 主研究入口：一次性算 3/5/10 年三条曲线（曲线从历史连续模拟切片，切换区间不改变持仓状态）
-function runDualStudy(params, yearsBack){
-  const buyPct = params.buyPct, sellPct = params.sellPct, maxHealth = params.maxHealth;
-  const full = simRotation(buyPct, sellPct, maxHealth, params.cashRate);
-  const endISO = POOL_DATES[POOL_DATES.length - 1];
-  const startISO = subYearsISO(endISO, yearsBack);
-  const a = lowerBound(POOL_DATES, startISO);
-  const rotS = normSlice(full.curve, POOL_DATES, startISO, endISO);
-  const hlvS = normSlice(POOL_FULL_HLV_TR, POOL_DATES, startISO, endISO);
-  const csiS = normSlice(POOL_FULL_CSI_TR, POOL_DATES, startISO, endISO);
-  // 纯轮动现金占比重算（近似用组合现金均值）
-  const blend = blendMonthlyCurve(rotS, hlvS, params.baseWeight, rotS.dates);
-  const dates = rotS.dates;
-  const metrics = [
-    {key: 'blend', name: '底仓+轮动组合（' + Math.round(params.baseWeight * 100) + '%红利低波 + ' + Math.round((1 - params.baseWeight) * 100) + '%轮动）', short: '组合', color: '#d97706', m: calcMetrics(blend.values, dates)},
-    {key: 'rot', name: '纯4槽便宜轮动（对照）', short: '纯轮动', color: '#2563eb', m: calcMetrics(rotS.values, dates)},
-    {key: 'hlv', name: '红利低波全收益 H20269（基准）', short: '红利低波', color: '#16a34a', m: calcMetrics(hlvS.values, dates)},
-    {key: 'csi', name: '沪深300全收益 H00300（参考）', short: '沪深300', color: '#64748b', m: calcMetrics(csiS.values, dates)},
-  ];
-  // 分年度收益（按日历年，最后一年为年初至今）
-  const yearly = [];
-  let prevLast = null;
-  const yearSet = [...new Set(dates.map(d => d.slice(0, 4)))];
-  for(const y of yearSet){
-    const idxs = [];
-    for(let i = 0; i < dates.length; i++) if(dates[i].startsWith(y)) idxs.push(i);
-    if(!idxs.length) continue;
-    const baseIdx = prevLast == null ? idxs[0] : prevLast;
-    prevLast = idxs[idxs.length - 1];
-    yearly.push({year: y + (y === yearSet[yearSet.length - 1] && Number(y) === Number(endISO.slice(0, 4)) ? ' YTD' : ''), partial: Number(y) === Number(endISO.slice(0, 4)),
-      rets: [blend, rotS, hlvS, csiS].map(s => s.values[idxs[idxs.length - 1]] / s.values[baseIdx] - 1)});
-  }
-  return {dates, series: {blend, rot: rotS, hlv: hlvS, csi: csiS}, metrics, yearly, sim: full, rotCurveFull: full.curve};
-}
-function series10For(skey){
-  const S10 = (D.series10 && D.series10[skey]) || null;
-  if(S10 && S10.length > 100){
-    const ds = S10.map(r => r[0]), vs = S10.map(r => r[1]);
-    return {dates: ds, closes: vs, weekly: true};
-  }
-  return null;
+  return {curve, cashShare, closed, events, snap, nextPlan};
 }
 
-/* ===== 双账户页面交互 ===== */
+function normSlice(arr, s0, s1){
+  const sub = arr.slice(s0, s1);
+  let base = sub[0];
+  for(const v of sub) if(v != null){ base = v; break; }
+  const out = [];
+  let last = base || 1;
+  for(const v of sub){ if(v != null) last = v; out.push(last / (base || 1)); }
+  return out;
+}
+
+function blendMonthlyCurve(hlvCurve, rotCurve, ds, w){
+  const n = hlvCurve.length, out = new Array(n);
+  let a = w, b = 1 - w;
+  out[0] = 1;
+  for(let i = 1; i < n; i++){
+    a *= hlvCurve[i] / hlvCurve[i - 1];
+    b *= rotCurve[i] / rotCurve[i - 1];
+    out[i] = a + b;
+    if(ds[i].slice(0, 7) !== ds[i - 1].slice(0, 7)){ a = out[i] * w; b = out[i] * (1 - w); }
+  }
+  return out;
+}
+
+function runDualStudy(params, yearsBack){
+  if(!POOL) return null;
+  const lastD = POOL_DATES[POOL_DATES.length - 1];
+  // 从固定起点连续模拟，截取 trailing 区间净值，保证当前持仓与明日计划不随图表区间变化
+  let fullS0 = POOL_DATES.indexOf('2016-03-01');
+  if(fullS0 < 0){
+    fullS0 = POOL_DATES.findIndex((_, i) => POOL_ITEMS.every(it => getPoolPct5(it.id)[i] != null));
+    if(fullS0 < 1) fullS0 = 1250;
+  }
+  const fullSim = simRotation(fullS0, params);
+  const fullCurve = fullSim.curve.map((x, i) => x / fullSim.curve[0]);
+
+  const minD = subYearsISO(lastD, yearsBack);
+  let s0 = 0;
+  while(s0 < POOL_DATES.length && POOL_DATES[s0] < minD) s0++;
+  if(s0 < fullS0) s0 = fullS0;
+  const ds = POOL_DATES.slice(s0);
+  const k0 = s0 - fullS0;
+  const rotV = fullCurve.slice(k0);
+  const rBase = rotV[0] || 1;
+  for(let i = 0; i < rotV.length; i++) rotV[i] /= rBase;
+  const hlvV = normSlice(POOL.hlvTr, s0, POOL_DATES.length);
+  const csiV = POOL.csiTr && POOL.csiTr[s0] ? normSlice(POOL.csiTr, s0, POOL_DATES.length) : null;
+  const blendV = blendMonthlyCurve(hlvV, rotV, ds, params.baseWeight);
+
+  // 分年收益
+  const yrsSet = [];
+  ds.forEach(d => { const y = d.slice(0,4); if(!yrsSet.includes(y)) yrsSet.push(y); });
+  function yearly(cur){
+    return yrsSet.map(y => {
+      let firstIdx = 0; while(firstIdx < ds.length && ds[firstIdx] < y + '-01-01') firstIdx++;
+      if(firstIdx >= ds.length) return null;
+      const lastIdx = (() => { let k = ds.length - 1; while(k >= 0 && ds[k] >= y + '-12-31') k--; return k; })();
+      const base = firstIdx > 0 ? cur[firstIdx - 1] : cur[0];
+      return (cur[lastIdx] / base - 1) * 100;
+    });
+  }
+  const closed = fullSim.closed;
+  const rets = closed.map(x => x.ret).sort((a, b) => a - b);
+  const daysArr = closed.map(x => x.days).sort((a, b) => a - b);
+  let avgCash = 0; for(const x of fullSim.cashShare) avgCash += x; avgCash /= Math.max(1, fullSim.cashShare.length);
+
+  return {
+    ds, rotV, hlvV, csiV, blendV, rotFull: fullSim,
+    metrics: {
+      blend: calcMetrics(blendV, ds), rot: calcMetrics(rotV, ds),
+      hlv: calcMetrics(hlvV, ds), csi: csiV ? calcMetrics(csiV, ds) : null,
+    },
+    years: yrsSet,
+    yearly: {blend: yearly(blendV), rot: yearly(rotV), hlv: yearly(hlvV)},
+    tradeStats: {
+      closedCount: closed.length,
+      winRate: closed.length ? closed.filter(x => x.ret > 0).length / closed.length * 100 : 0,
+      medRet: rets.length ? (rets[Math.floor(rets.length / 2)] * 100) : 0,
+      medDays: daysArr.length ? daysArr[Math.floor(daysArr.length / 2)] : 0,
+      avgCashPct: avgCash * 100,
+    }
+  };
+}
+
+function series10For(skey){
+  const pit = POOL_ITEMS.find(it => ('asset_' + it.aid) === skey || ('ov_' + it.id) === skey);
+  if(pit) return getPoolItemSeries(pit.id);
+  if(SL10[skey] && SL10[skey].length) return SL10[skey];
+  const base = SER[skey] || SL[skey] || [];
+  if(!base.length) return [];
+  const minD = subYearsISO(base[base.length - 1][0], 10);
+  return base.filter(r => r[0] >= minD);
+}
+
+// 多序列净值对比图（支持图例点击开关、十字线查看各序列净值与区间涨幅）
+function drawMultiChart(box, cfg){
+  const ds = cfg.dates || [];
+  const items = (cfg.items || []).filter(it => it.on);
+  const allItems = cfg.items || [];
+  let legendHtml = `<div class="legrow">` + allItems.map(it =>
+    `<button type="button" class="legbtn${it.on ? '' : ' off'}" data-mk="${esc(it.key)}"><i style="background:${it.color}"></i>${esc(it.name)}</button>`
+  ).join('') + `</div>`;
+
+  if(!ds.length || !items.length){
+    box.innerHTML = legendHtml + `<div class="chartbox"><small style="display:block;padding:24px 0;text-align:center">${ds.length ? '请至少勾选一条曲线查看走势' : '暂无可绘制的净值曲线'}</small></div>`;
+    box.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { if(cfg.onToggle) cfg.onToggle(b.dataset.mk); });
+    return;
+  }
+  const n = ds.length;
+  const W = 760, H = cfg.height || 310, L = 14, R = 58, T = 16, B = 30, PW = W - L - R, PH = H - T - B;
+  const vals = [];
+  items.forEach(it => it.values.forEach(v => { if(v != null && isFinite(v)) vals.push(v); }));
+  vals.push(1);
+  let min = Math.min(...vals), max = Math.max(...vals);
+  const sp = (max - min) || 0.2; min = Math.max(0, min - sp * 0.08); max = max + sp * 0.08;
+  const X = i => L + (n <= 1 ? 0 : i / (n - 1)) * PW;
+  const Y = v => T + (max - v) / (max - min) * PH;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;overflow:visible;touch-action:pan-y">`;
+  for(let k = 0; k <= 4; k++){
+    const v = min + (max - min) * k / 4, y = Y(v);
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/>`;
+    svg += `<text x="${W - R + 5}" y="${y + 3.5}" font-size="10.5" fill="var(--mute)">${v.toFixed(2)}</text>`;
+  }
+  if(1 >= min && 1 <= max){
+    const y1 = Y(1);
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y1}" y2="${y1}" stroke="var(--mute)" stroke-width="1" stroke-dasharray="4 4" opacity=".6"/>`;
+  }
+  items.forEach(it => {
+    let pts = '';
+    for(let i = 0; i < n; i++){ const v = it.values[i]; if(v == null || !isFinite(v)) continue; pts += `${X(i).toFixed(1)},${Y(v).toFixed(1)} `; }
+    svg += `<polyline fill="none" stroke="${it.color}" stroke-width="${it.width || 1.8}" stroke-linejoin="round" points="${pts.trim()}"/>`;
+  });
+  const tIdx = n > 4 ? [0, Math.floor((n-1)/3), Math.floor((n-1)*2/3), n-1] : [0, n-1];
+  tIdx.forEach((idx, j) => {
+    const anc = j === 0 ? 'start' : (j === tIdx.length - 1 ? 'end' : 'middle');
+    svg += `<text x="${X(idx)}" y="${H - 8}" text-anchor="${anc}" font-size="10.5" fill="var(--mute)">${ds[idx]}</text>`;
+  });
+  svg += `<g class="mxh" style="display:none"><line x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--mute)" stroke-dasharray="3 3"/>` +
+    items.map(it => `<circle class="mc-${esc(it.key)}" cx="0" cy="0" r="3.8" fill="${it.color}" stroke="var(--card)" stroke-width="1.5"/>`).join('') + `</g>`;
+  svg += `<rect x="${L}" y="${T}" width="${PW}" height="${PH}" fill="transparent" style="cursor:crosshair"/>`;
+  svg += `</svg><div class="ctip" style="max-width:290px;white-space:normal;min-width:200px"></div>`;
+
+  box.innerHTML = legendHtml + `<div class="chartbox" style="margin:2px 0 4px">${svg}</div>`;
+  box.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { if(cfg.onToggle) cfg.onToggle(b.dataset.mk); });
+  const s = box.querySelector('svg'), g = s.querySelector('.mxh'), tip = box.querySelector('.ctip');
+  s.addEventListener('pointermove', ev => {
+    const rect = s.getBoundingClientRect();
+    if(!rect.width) return;
+    const sx = (ev.clientX - rect.left) * (W / rect.width);
+    const idx = Math.max(0, Math.min(n - 1, Math.round((sx - L) / PW * (n - 1))));
+    g.style.display = '';
+    g.querySelector('line').setAttribute('x1', X(idx)); g.querySelector('line').setAttribute('x2', X(idx));
+    let th = `<b>${esc(ds[idx])}</b>`;
+    items.forEach(it => {
+      const v = it.values[idx]; if(v == null || !isFinite(v)) return;
+      const c = g.querySelector('.mc-' + it.key);
+      if(c){ c.setAttribute('cy', Y(v)); c.setAttribute('cx', X(idx)); }
+      const chg = (v / (it.values[0] || 1) - 1) * 100;
+      th += `<div style="margin-top:3px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${it.color};margin-right:5px"></span>${esc(it.name)}：<b>${v.toFixed(3)}</b> <span class="${chg >= 0 ? 'up' : 'dn'}">(${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%)</span></div>`;
+    });
+    tip.innerHTML = th; tip.style.display = 'block';
+    const lx = (X(idx) / W) * rect.width;
+    tip.style.left = Math.min(Math.max(2, rect.width - 240), Math.max(2, lx + 16)) + 'px';
+    tip.style.top = '4px';
+  });
+  s.addEventListener('pointerleave', () => { g.style.display = 'none'; tip.style.display = 'none'; });
+}
+
+// ===== 双账户界面交互 =====
 const DUAL_DEFAULT = {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 0.5, cashRate: 0.02};
 let dualParams = Object.assign({}, DUAL_DEFAULT, store.get('dualParamsV1', {}));
-let dualYears = store.get('dualYearsV1', 10);
-let dualStudyCache = null, dualStudyKey = '';
+dualParams.maxHealth = [1, 2, 3, 4].includes(+dualParams.maxHealth) ? +dualParams.maxHealth : 2;
+dualParams.baseWeight = Math.min(1, Math.max(0, +dualParams.baseWeight || 0));
+dualParams.cashRate = isFinite(+dualParams.cashRate) ? +dualParams.cashRate : 0.02;
+
+let dualRangeYears = 10, poolFilter = 'all', poolPriceSel = 'cyb', poolRangeMode = '10y';
 const dualLegend = store.get('dualLegendV1', {blend: true, rot: true, hlv: true, csi: false});
