@@ -1,0 +1,242 @@
+    lines.push(`注：仅为历史分位测算参考，非持牌投资建议；注意核对场内溢价。`);
+    const txt = lines.join('\n');
+    let ok=false;
+    try{ await navigator.clipboard.writeText(txt); ok=true; }catch(e){
+      const ta=document.createElement('textarea'); ta.value=txt; document.body.appendChild(ta); ta.select();
+      try{ ok=document.execCommand('copy'); }catch(_){}
+      document.body.removeChild(ta);
+    }
+    $('copyTip').textContent = ok ? '已复制，可粘贴到备忘录或券商条件单备注' : '复制受限，请手动选中上方表格文字复制';
+  };
+
+  $('mBody').querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{ aModalState.range=(b.dataset.r==='long'||b.dataset.r==='10y')?b.dataset.r:+b.dataset.r; renderAssetModal(); });
+  drawChart($('aChart'), {data:sub, refs, lines, fmtY:v=>fmt(v, a.cur<20?3:2), height:250});
+
+  const gp = $('mGoPrem');
+  if(gp) gp.onclick = ()=>{
+    closeModal();
+    switchView('tools');
+    const opt = [...$('pEtfSel').options].find(o=>o.value===a.etfCode);
+    if(opt) $('pEtfSel').value = a.etfCode;
+    $('pPrice').value = a.etfPrice;
+    calcPremium();
+  };
+}
+window.openAssetModal = openAssetModal;
+window.openSeriesModal = openSeriesModal;
+
+const toolAssets = ASSETS.filter(a=>a.mdd5y!=null);
+function initTools(){
+  const sel = $('tAssetSel');
+  sel.innerHTML = `<option value="rot">轮动组合：历史最大回撤约 44%</option>` +
+    toolAssets.map(a=>`<option value="${a.id}">${esc(a.name)}（近5年最大回撤 ${Math.abs(a.mdd5y)}%）</option>`).join('');
+  sel.value = store.get('toolAsset','rot');
+  const pSel = $('pEtfSel'), seen = new Set(), opts = [];
+  ASSETS.forEach(a=>{ if(!seen.has(a.etfCode)){ seen.add(a.etfCode); opts.push(`<option value="${a.etfCode}">${a.etfCode} ${esc(a.etfName)}（现价 ${fmt(a.etfPrice,3)}）</option>`); } });
+  pSel.innerHTML = opts.join('');
+
+  const calcSize = ()=>{
+    const t=+$('cap').value||0, l=+$('loss').value||0, v=sel.value;
+    store.set('cap',$('cap').value); store.set('loss',$('loss').value); store.set('toolAsset',v);
+    if(!(t>0&&l>0)){ $('sizeOut').textContent='填入打算投的钱和最多能接受亏的钱，自动按历史回撤倒推投入上限。'; return; }
+    let r1, r2, desc;
+    if(v==='rot'){ r1=0.44; r2=0.60; desc='按轮动历史最大回撤约 44%'; }
+    else{
+      const a=toolAssets.find(x=>x.id===v), m=Math.abs(a.mdd5y)/100;
+      r1=m; r2=Math.min(0.85,m*1.25); desc=`按${a.name}近5年最大回撤 ${Math.abs(a.mdd5y)}%`;
+    }
+    const f=r=>Math.floor(Math.min(t,l/r)).toLocaleString();
+    $('sizeOut').innerHTML=`${desc}测算：投入不超过 <b>${f(r1)} 元</b>；若留余地按约 ${Math.round(r2*100)}% 压力回撤算，不超过 <b>${f(r2)} 元</b>。`;
+  };
+  sel.onchange=calcSize; $('cap').oninput=calcSize; $('loss').oninput=calcSize;
+  $('cap').value=store.get('cap',''); $('loss').value=store.get('loss',''); calcSize();
+
+  pSel.onchange=()=>{
+    const a = ASSETS.find(x=>x.etfCode===pSel.value);
+    if(a) $('pPrice').value=a.etfPrice;
+    calcPremium();
+  };
+  $('pPrice').oninput=calcPremium; $('pNav').oninput=calcPremium;
+  $('pPrice').value = ASSETS[0] ? ASSETS[0].etfPrice : '';
+
+  const tryCalc=()=>{
+    const c=+$('mc').value, h=+$('mh').value;
+    if(!(c>0&&h>0)){ $('tryOut').textContent='填入两个点位，看价格比值落在哪一段（以收盘为准）。'; return; }
+    const x=c/h;
+    $('tryOut').textContent=`比值 ${x.toFixed(4)}：${x<LOW?'低于 0.19，落在换入创业板区间':x>HIGH?'高于 0.34，落在换入红利低波区间':'在 0.19–0.34 中间区间，按规则维持当前持仓'}（当前规则持仓：${rPos==='红'?'红利低波':'创业板'}）。`;
+  };
+  $('mc').oninput=$('mh').oninput=tryCalc;
+  const bCalc=()=>{
+    const b=+$('bBuy').value, t=+$('bTo').value;
+    if(!(b>0&&t>0)){ $('bOut').textContent='填入买入价和目标价，计算涨跌幅。'; return; }
+    const p=(t/b-1)*100;
+    $('bOut').innerHTML=`从 ${b} 到 ${t}，涨跌幅为 <b class="${p>=0?'up':'dn'}">${p>=0?'+':''}${p.toFixed(2)}%</b>。`;
+  };
+  $('bBuy').oninput=$('bTo').oninput=bCalc;
+
+  const boxes=[...document.querySelectorAll('#chkBox input')], saved=store.get('chk2',[]);
+  boxes.forEach((b,i)=>{ b.checked=!!saved[i]; b.onchange=()=>{ leftChk(); store.set('chk2', boxes.map(x=>x.checked)); }; });
+  function leftChk(){ const n=boxes.filter(b=>!b.checked).length; $('chkLeft').textContent=n?`还有 ${n} 项没确认，建议全部确认后再下单。`:'已全部确认。下单前再核对一次最新收盘信号与场内溢价率。'; }
+  leftChk();
+}
+function calcPremium(){
+  const p=+$('pPrice').value, nav=+$('pNav').value;
+  if(!(p>0&&nav>0)){ $('pOut').textContent='填入场内现价与最新单位净值，自动算溢价率。'; return; }
+  const prem=(p/nav-1)*100;
+  let cls='up', msg='';
+  if(prem<=0){ cls='dn'; msg='折价（场内比净值便宜），溢价风险小，但仍需留意流动性与净值日期是否滞后。'; }
+  else if(prem<2){ cls='dn'; msg='正常交易摩擦区间（一般申购赎回或盘口价差可解释），可接受。'; }
+  else if(prem<5){ cls='up'; msg='溢价偏高：建议等溢价回落或换场外/同类低溢价标的，不要市价追。'; }
+  else { cls='up'; msg='高溢价风险：场内价格比净值贵这么多，一旦限购放松或情绪退潮，溢价回落会直接亏损，极不建议追买。'; }
+  $('pOut').innerHTML=`当前溢价率：<b class="${cls}">${prem>=0?'+':''}${prem.toFixed(2)}%</b> —— ${msg}`;
+}
+window.calcPremium = calcPremium;
+
+// ===== 双账户/近10年池：纯函数计算（依赖外层 POOL, POOL_DATES, POOL_ITEMS, POOL_HIST, ASSETS, SL10, SER）=====
+const POOL = D.pool && D.pool.dates && D.pool.items ? D.pool : null;
+const POOL_DATES = POOL ? POOL.dates : [];
+const POOL_ITEMS = POOL ? POOL.items : [];
+const POOL_HIST = POOL ? (POOL.hist || {}) : {};
+const poolIdxById = {};
+POOL_ITEMS.forEach((it, i) => { poolIdxById[it.id] = i; });
+const poolIdxByAid = {};
+POOL_ITEMS.forEach((it, i) => { poolIdxByAid[it.aid] = i; });
+
+function subYearsISO(isoDate, years){
+  const y = +isoDate.slice(0,4), m = +isoDate.slice(5,7), d = +isoDate.slice(8,10);
+  const t = new Date(Date.UTC(y - years, m - 1, d));
+  return t.toISOString().slice(0, 10);
+}
+function lowerBound(arr, v){
+  let lo = 0, hi = arr.length;
+  while(lo < hi){ const m = (lo + hi) >>> 1; if(arr[m] < v) lo = m + 1; else hi = m; }
+  return lo;
+}
+function upperBound(arr, v){
+  let lo = 0, hi = arr.length;
+  while(lo < hi){ const m = (lo + hi) >>> 1; if(arr[m] <= v) lo = m + 1; else hi = m; }
+  return lo;
+}
+const pct5Cache = {};
+function getPoolPct5(pid){
+  if(pct5Cache[pid]) return pct5Cache[pid];
+  const closes = POOL_HIST[pid] || [];
+  const out = new Array(closes.length).fill(null);
+  const w = [];
+  for(let i = 0; i < closes.length; i++){
+    const v = closes[i];
+    w.splice(lowerBound(w, v), 0, v);
+    if(i >= 1250) w.splice(lowerBound(w, closes[i - 1250]), 1);
+    if(i >= 1249) out[i] = Math.round(upperBound(w, v) / 1250 * 10000) / 100;
+  }
+  pct5Cache[pid] = out;
+  return out;
+}
+function quantSorted(s, p){
+  if(!s.length) return null;
+  const i = Math.min(s.length - 1, Math.max(0, Math.floor(s.length * p)));
+  return s[i];
+}
+function getPoolItemSeries(pid){
+  // 返回近10年日线 [[date, close], ...]（池内原生数据）
+  const closes = POOL_HIST[pid] || [];
+  const lastD = POOL_DATES[POOL_DATES.length - 1];
+  if(!lastD) return [];
+  const minD = subYearsISO(lastD, 10);
+  const out = [];
+  for(let i = 0; i < POOL_DATES.length; i++) if(POOL_DATES[i] >= minD) out.push([POOL_DATES[i], closes[i]]);
+  return out;
+}
+function getAssetTenYearSeries(a){
+  if(!a) return [];
+  const pi = poolIdxByAid[a.id];
+  if(pi != null) return getPoolItemSeries(POOL_ITEMS[pi].id);
+  if(SL10[a.skey] && SL10[a.skey].length) return SL10[a.skey];
+  const base = (SL[a.skey] && SL[a.skey].length ? SL[a.skey] : (SER[a.skey] || []));
+  if(!base.length) return [];
+  const minD = subYearsISO(base[base.length - 1][0], 10);
+  return base.filter(r => r[0] >= minD);
+}
+function pctOfValue(vals, cur){
+  if(!vals || !vals.length || cur == null) return null;
+  let c = 0; for(let i = 0; i < vals.length; i++) if(vals[i] <= cur) c++;
+  return Math.round(c / vals.length * 1000) / 10;
+}
+function mddOfVals(vals){
+  let pk = -Infinity, mdd = 0;
+  for(const v of vals){ if(v == null) continue; if(v > pk) pk = v; const d = v / pk - 1; if(d < mdd) mdd = d; }
+  return mdd * 100;
+}
+function assetTenStats(a){
+  const s = getAssetTenYearSeries(a);
+  if(s.length < 20) return {pricePct10y: null, mdd10y: null};
+  const vals = s.map(r => r[1]);
+  const cur = a.cur != null ? a.cur : vals[vals.length - 1];
+  return {pricePct10y: pctOfValue(vals, cur), mdd10y: Math.round(mddOfVals(vals) * 10) / 10};
+}
+const tenStatsCache = {};
+function getTenStats(a){
+  if(!tenStatsCache[a.id]) tenStatsCache[a.id] = assetTenStats(a);
+  return tenStatsCache[a.id];
+}
+
+function calcMetrics(v, ds){
+  if(!v || v.length < 2) return null;
+  const n = v.length, first = v[0], last = v[n - 1];
+  const d0 = ds[0], d1 = ds[ds.length - 1];
+  const yrs = Math.max(0.05, (Date.parse(d1) - Date.parse(d0)) / 864e5 / 365.25);
+  const cagr = (Math.pow(last / first, 1 / yrs) - 1) * 100;
+  let pk = first, mdd = 0;
+  const uwStart = new Array(n).fill(0);
+  let maxUwDays = 0, curRun = 0;
+  for(let i = 0; i < n; i++){
+    if(v[i] > pk){ pk = v[i]; curRun = 0; }
+    else { curRun++; if(curRun > maxUwDays) maxUwDays = curRun; }
+    const dd = v[i] / pk - 1; if(dd < mdd) mdd = dd;
+  }
+  let s1 = 0, s2 = 0; const rets = [];
+  for(let i = 1; i < n; i++){ const r = v[i] / v[i - 1] - 1; rets.push(r); s1 += r; s2 += r * r; }
+  const mean = s1 / rets.length;
+  const sd = Math.sqrt(Math.max(0, (s2 - rets.length * mean * mean) / rets.length));
+  const vol = sd * Math.sqrt(252) * 100;
+  const sharpe = (mean * 252 - 0.02) / (vol / 100 || 1e-9);
+  const calmar = cagr / (Math.abs(mdd) * 100 || 1e-9);
+  const roll3 = [];
+  for(let i = 756; i < n; i++) roll3.push(Math.pow(v[i] / v[i - 756], 252 / 756) - 1);
+  const worst3y = roll3.length ? Math.min(...roll3) * 100 : null;
+  return {cagr, mdd: mdd * 100, vol, sharpe, calmar, maxUwMonths: maxUwDays / 21, worst3y, mult: last / first};
+}
+
+// 模拟 4 槽轮动（信号 j=i-1 收盘判定，i 收盘成交，单边万5，同一资产最多1槽，医药消费链槽位上限）
+function simRotation(s0, params){
+  const n = POOL_DATES.length - s0;
+  const K = POOL_ITEMS.length, nSlots = 4, FEE = 0.0005;
+  const cashDaily = Math.pow(1 + (params.cashRate || 0), 1 / 252) - 1;
+  const closesMat = POOL_ITEMS.map(it => POOL_HIST[it.id] || []);
+  const pctMat = POOL_ITEMS.map(it => getPoolPct5(it.id));
+  const isHealth = POOL_ITEMS.map(it => !!it.health);
+  const slots = [];
+  for(let k = 0; k < nSlots; k++) slots.push({a: -1, sh: 0, cash: 1 / nSlots, ei: null, sd: null});
+  const curve = new Array(n), cashShare = new Array(n);
+  const closed = [], events = [];
+  const buyP = params.buyPct, sellP = params.sellPct, maxH = params.maxHealth;
+
+  function step(i, record){
+    const j = i - 1;
+    for(const sl of slots) if(sl.a < 0) sl.cash *= (1 + cashDaily);
+    if(i <= s0){ if(record){ curve[i - s0] = 1; cashShare[i - s0] = 1; } return; }
+    const dayEvents = [];
+    for(const sl of slots){
+      if(sl.a < 0) continue;
+      const v = pctMat[sl.a][j];
+      if(v != null && v >= sellP){
+        const p = closesMat[sl.a][i];
+        const proceeds = sl.sh * p * (1 - FEE);
+        closed.push({assetIdx: sl.a, pid: POOL_ITEMS[sl.a].id, ret: (p * (1 - FEE)) / (closesMat[sl.a][sl.ei] * (1 + FEE)) - 1, days: i - sl.ei, buyDate: POOL_DATES[sl.ei], sellDate: POOL_DATES[i]});
+        dayEvents.push({type: 'sell', name: POOL_ITEMS[sl.a].name, price: p});
+        sl.a = -1; sl.sh = 0; sl.cash = proceeds; sl.ei = null;
+      }
+    }
+    for(const sl of slots){
+      if(sl.a >= 0) continue;
+      const held = new Set(); let nh = 0;
