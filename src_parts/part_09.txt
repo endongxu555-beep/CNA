@@ -1,0 +1,181 @@
+let lastDualStudy = null, dualTimer = null;
+
+function saveDualParams(){ store.set('dualParamsV1', dualParams); }
+function pctTrackHTML(p5, buyP, sellP){
+  const pos = p5 == null ? 50 : Math.min(99, Math.max(1, p5));
+  return `<div class="pcttrack" title="当前5年分位 ${p5 == null ? '—' : p5.toFixed(1) + '%'}"><s style="left:${buyP}%"></s><s style="left:${sellP}%"></s><b style="left:${pos}%"></b></div>`;
+}
+
+function renderDualBanner(){
+  const el = $('dualBanner');
+  if(!el) return;
+  if(!POOL || !POOL_DATES.length){ el.innerHTML = ''; return; }
+  const st = runDualStudy(DUAL_DEFAULT, 10);
+  if(!st){ el.innerHTML = ''; return; }
+  let nBuy = 0;
+  POOL_ITEMS.forEach(it => { const a = getPoolPct5(it.id); const v = a[a.length - 1]; if(v != null && v < DUAL_DEFAULT.buyPct) nBuy++; });
+  el.innerHTML = `<section class="card" style="margin-top:6px;padding:12px 15px;background:linear-gradient(90deg,var(--accent-bg),var(--card));border-color:var(--accent)">
+    <div class="row" style="gap:12px">
+      <div style="flex:1;min-width:230px">
+        <b>底仓 + 轮动增强 · 近10年检验</b> <span class="mute" style="font-size:12.5px">（推荐规则：20%买 / 50%卖 / 医药消费限2槽 / 50%底仓）</span>
+        <div style="font-size:12.5px;margin-top:3px">组合年化 <b class="up">${st.metrics.blend.cagr.toFixed(2)}%</b> · 最大回撤 <b>${st.metrics.blend.mdd.toFixed(1)}%</b>　|　纯红利低波全收益 年化 ${st.metrics.hlv.cagr.toFixed(2)}% · 回撤 ${st.metrics.hlv.mdd.toFixed(1)}%　|　当前观察池 <b>${nBuy}</b>/12 个低于20%买入线</div>
+      </div>
+      <button class="btn sm" onclick="switchView('dual')">进入双账户看板 →</button>
+    </div></section>`;
+}
+window.renderDualBanner = renderDualBanner;
+
+function syncDualControls(){
+  $('dBuy').value = dualParams.buyPct; $('dBuyV').textContent = dualParams.buyPct;
+  $('dSell').value = dualParams.sellPct; $('dSellV').textContent = dualParams.sellPct;
+  $('dBase').value = Math.round(dualParams.baseWeight * 100); $('dBaseV').textContent = Math.round(dualParams.baseWeight * 100);
+  $('dCash').value = Math.round(dualParams.cashRate * 1000) / 10;
+  document.querySelectorAll('#dHealthChips .chip').forEach(b => b.classList.toggle('on', +b.dataset.h === dualParams.maxHealth));
+  document.querySelectorAll('#dualRangeChips .chip').forEach(b => b.classList.toggle('on', +b.dataset.y === dualRangeYears));
+  const presets = {
+    rec: {buyPct:20, sellPct:50, maxHealth:2, baseWeight:0.5},
+    pure: {buyPct:20, sellPct:50, maxHealth:2, baseWeight:0},
+    strict: {buyPct:15, sellPct:50, maxHealth:2, baseWeight:0.5},
+    hlv: {buyPct:20, sellPct:50, maxHealth:2, baseWeight:1}
+  };
+  document.querySelectorAll('#dualPresets .chip').forEach(b => {
+    const p = presets[b.dataset.preset];
+    b.classList.toggle('on', !!p && Math.abs(p.buyPct - dualParams.buyPct) < 1e-6 && Math.abs(p.sellPct - dualParams.sellPct) < 1e-6 && p.maxHealth === dualParams.maxHealth && Math.abs(p.baseWeight - dualParams.baseWeight) < 1e-6);
+  });
+}
+
+function fmtSignedPct(v, d=2){ return (v >= 0 ? '+' : '') + Number(v).toFixed(d) + '%'; }
+function valCell(v, suffix, invertGood){
+  if(v == null || !isFinite(v)) return '<td>—</td>';
+  return `<td>${v.toFixed(2)}${suffix || ''}</td>`;
+}
+
+function renderDual(){
+  if(!POOL || !POOL_ITEMS.length){
+    const msg = '<div class="warnbox">双账户池数据尚未写入 data.js：GitHub Actions 正在首次抓取约 10 年池数据（约 1–2 分钟），稍后刷新页面即可查看完整回测与信号灯。</div>';
+    $('dualKpis').innerHTML = '';
+    $('dualChartWrap').innerHTML = msg;
+    $('dualMetricsTbl').innerHTML = ''; $('dualTradeSum').textContent = '';
+    $('dualSlots').innerHTML = msg; $('dualNextPlan').innerHTML = '';
+    $('poolSignalTbl').innerHTML = ''; $('poolAssetChips').innerHTML = '';
+    $('poolPriceStats').innerHTML = ''; $('poolPriceChart').innerHTML = '';
+    return;
+  }
+  syncDualControls();
+  const st = runDualStudy(dualParams, dualRangeYears);
+  lastDualStudy = st;
+
+  // 1. KPI 小卡
+  let nBuy = 0, nDeep = 0;
+  POOL_ITEMS.forEach(it => {
+    const arr = getPoolPct5(it.id), v = arr[arr.length - 1];
+    if(v != null && v < dualParams.buyPct) nBuy++;
+    if(v != null && v < 15) nDeep++;
+  });
+  const mB = st.metrics.blend, mH = st.metrics.hlv;
+  const inSlots = st.rotFull.snap.filter(s => !s.cash).length;
+  const ts = st.tradeStats;
+  $('dualKpis').innerHTML = `
+    <div class="kcard"><div class="mute" style="font-size:12px">当前观察池低于买入线（${dualParams.buyPct}%）</div>
+      <div style="font-size:25px;font-weight:800;margin:4px 0">${nBuy} <span style="font-size:14px;font-weight:500;color:var(--mute)">/ 12 个</span></div>
+      <div class="mute" style="font-size:12px">其中低于15%深度线 ${nDeep} 个 · 不够便宜时其余槽位拿现金</div></div>
+    <div class="kcard"><div class="mute" style="font-size:12px">组合所选区间年化</div>
+      <div style="font-size:25px;font-weight:800;margin:4px 0" class="${mB.cagr>=0?'up':'dn'}">${mB.cagr.toFixed(2)}%</div>
+      <div class="mute" style="font-size:12px">最大回撤 ${mB.mdd.toFixed(1)}% · 同期纯红利低波全收益年化 ${mH.cagr.toFixed(2)}%（回撤 ${mH.mdd.toFixed(1)}%）</div></div>
+    <div class="kcard"><div class="mute" style="font-size:12px">当前模拟轮动槽位占用</div>
+      <div style="font-size:25px;font-weight:800;margin:4px 0">${inSlots} <span style="font-size:14px;font-weight:500;color:var(--mute)">/ 4 槽持仓</span></div>
+      <div class="mute" style="font-size:12px">全程平均现金占比 ${ts.avgCashPct.toFixed(0)}% · 已平仓胜率 ${ts.winRate.toFixed(0)}%</div></div>
+    <div class="kcard"><div class="mute" style="font-size:12px">当前生效的纪律</div>
+      <div style="font-size:15px;font-weight:800;margin:6px 0 4px;white-space:nowrap">买&lt;${dualParams.buyPct}% · 卖≥${dualParams.sellPct}%</div>
+      <div class="mute" style="font-size:12px">医药消费链最多 ${dualParams.maxHealth >= 4 ? '不限' : dualParams.maxHealth + ' 槽'} · 底仓 ${Math.round(dualParams.baseWeight*100)}% · 参数本机保存</div></div>`;
+
+  // 2. 净值对比图与指标表
+  drawMultiChart($('dualChartWrap'), {
+    dates: st.ds,
+    items: [
+      {key: 'blend', name: `底仓${Math.round(dualParams.baseWeight*100)}%+轮动${100-Math.round(dualParams.baseWeight*100)}%`, color: '#2456d6', values: st.blendV, width: 2.3, on: dualLegend.blend !== false},
+      {key: 'rot', name: '纯4槽轮动', color: '#d9822b', values: st.rotV, width: 1.7, on: dualLegend.rot !== false},
+      {key: 'hlv', name: '红利低波全收益', color: '#c0392b', values: st.hlvV, width: 1.7, on: dualLegend.hlv !== false},
+      {key: 'csi', name: '沪深300全收益', color: '#6b778c', values: st.csiV || st.hlvV, width: 1.5, on: dualLegend.csi === true},
+    ],
+    onToggle: (k) => { dualLegend[k] = !dualLegend[k]; store.set('dualLegendV1', dualLegend); renderDualChartOnly(st); }
+  });
+
+  const m = st.metrics;
+  const cols = [
+    {lb: `底仓+轮动组合`, v: m.blend},
+    {lb: '纯4槽轮动', v: m.rot},
+    {lb: '红利低波全收益', v: m.hlv},
+    {lb: '沪深300全收益', v: m.csi},
+  ];
+  const rowsDef = [
+    ['年化收益', x => x.cagr.toFixed(2) + '%'],
+    ['最大回撤', x => x.mdd.toFixed(2) + '%'],
+    ['年化波动率', x => x.vol.toFixed(1) + '%'],
+    ['夏普比率(无风险2%)', x => x.sharpe.toFixed(2)],
+    ['卡玛比率(年化/回撤)', x => x.calmar.toFixed(2)],
+    ['期末净值倍数', x => x.mult.toFixed(2) + ' 倍'],
+    ['最长未创新高', x => x.maxUwMonths.toFixed(1) + ' 个月'],
+    ['最差滚动3年年化', x => x.worst3y == null ? '区间不足3年' : fmtSignedPct(x.worst3y)],
+  ];
+  let th = `<tr><th>指标</th>${cols.map((c, i) => `<th${i===0?' style="color:var(--blue-ink)"':''}>${c.lb}${i===0?'<span class="tbltag">当前参数</span>':''}</th>`).join('')}</tr>`;
+  th += rowsDef.map(([name, fn], ri) => `<tr><td>${name}</td>${cols.map((c, i) => `<td${i===0?' style="font-weight:700;background:var(--accent-bg)"':''}>${c.v ? fn(c.v) : '—'}</td>`).join('')}</tr>`).join('');
+  $('dualMetricsTbl').innerHTML = th;
+
+  $('dualTradeSum').innerHTML = `纯轮动纸面口径（自2016-03连续模拟至最新收盘）：平仓 <b>${ts.closedCount}</b> 笔、胜率 <b>${ts.winRate.toFixed(1)}%</b>、已平仓收益中位 <b>${ts.medRet.toFixed(1)}%</b>、持有交易日中位 <b>${ts.medDays}</b> 天、平均现金占比 <b>${ts.avgCashPct.toFixed(1)}%</b>。`;
+  $('dualRangeDates').textContent = `图表区间：${st.ds[0]} 至 ${st.ds[st.ds.length - 1]}`;
+
+  let yh = `<tr><th>年份</th><th>底仓+轮动组合</th><th>纯4槽轮动</th><th>红利低波全收益</th></tr>`;
+  st.years.map((y, i) => ({y, b: st.yearly.blend[i], r: st.yearly.rot[i], h: st.yearly.hlv[i]})).reverse().forEach(o => {
+    const c = v => `<td class="${v>=0?'up':'dn'}">${fmtSignedPct(v, 1)}</td>`;
+    yh += `<tr><td>${o.y}</td>${c(o.b)}${c(o.r)}${c(o.h)}</tr>`;
+  });
+  $('dualYearlyTbl').innerHTML = yh;
+
+  // 3. 明日计划与槽位
+  renderDualSlots(st);
+  // 4. 信号灯表
+  renderPoolSignals();
+  // 5. 近10年价格大图
+  renderPoolPrice();
+}
+
+function renderDualChartOnly(st){
+  st = st || lastDualStudy;
+  if(!st) return;
+  drawMultiChart($('dualChartWrap'), {
+    dates: st.ds,
+    items: [
+      {key: 'blend', name: `底仓${Math.round(dualParams.baseWeight*100)}%+轮动${100-Math.round(dualParams.baseWeight*100)}%`, color: '#2456d6', values: st.blendV, width: 2.3, on: dualLegend.blend !== false},
+      {key: 'rot', name: '纯4槽轮动', color: '#d9822b', values: st.rotV, width: 1.7, on: dualLegend.rot !== false},
+      {key: 'hlv', name: '红利低波全收益', color: '#c0392b', values: st.hlvV, width: 1.7, on: dualLegend.hlv !== false},
+      {key: 'csi', name: '沪深300全收益', color: '#6b778c', values: st.csiV || st.hlvV, width: 1.5, on: dualLegend.csi === true},
+    ],
+    onToggle: (k) => { dualLegend[k] = !dualLegend[k]; store.set('dualLegendV1', dualLegend); renderDualChartOnly(); }
+  });
+}
+
+function renderDualSlots(st){
+  const fs = st.rotFull;
+  $('poolSigDate').textContent = `信号按 ${POOL_DATES[POOL_DATES.length - 1]} 收盘计算（盘中价不计入）`;
+  if(!fs.nextPlan.length){
+    $('dualNextPlan').innerHTML = `<b>下一交易日调仓计划：</b><span class="pill p-mid">无需调仓 · 继续持有当前槽位</span> <small class="mute">当前持仓均未触及 ${dualParams.sellPct}% 卖出线，且空仓槽暂无需新开仓</small>`;
+  } else {
+    const sells = fs.nextPlan.filter(x => x.type === 'sell'), buys = fs.nextPlan.filter(x => x.type === 'buy');
+    $('dualNextPlan').innerHTML = `<b>下一交易日收盘模拟调仓计划：</b><div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px">` +
+      fs.nextPlan.map(x => `<span class="pill ${x.type==='buy'?'p-good':'p-hot'}" style="font-size:12.5px;padding:4px 10px">${x.type==='buy'?'买入':'卖出'} ${esc(x.name)}（${x.etfCode}）</span>`).join('') +
+      `</div><div style="font-size:12px;color:var(--mute);margin-top:6px">触发依据：${fs.nextPlan.map(x => esc(x.name) + ' ' + x.reason).join('；')}。次日若盘中分位不变，收盘附近执行；模拟信号非券商自动委托。</div>`;
+  }
+  const lastIdx = POOL_DATES.length - 1;
+  let cards = fs.snap.map((s, i) => {
+    if(s.cash){
+      // 找当前最便宜的可买候选
+      const heldIds = new Set(fs.snap.filter(x => !x.cash).map(x => x.id));
+      let best = null;
+      POOL_ITEMS.forEach(it => {
+        if(heldIds.has(it.id)) return;
+        const v = getPoolPct5(it.id)[lastIdx];
+        if(v == null) return;
+        if(!best || v < best.v) best = {name: it.name, v};
+      });
+      return `<div class="slotcard"><div class="row"><b>槽位 ${i+1} · 现金</b><span class="pill p-blue">货基/现金</span></div>
