@@ -1,0 +1,171 @@
+        <div style="font-size:13px;margin:10px 0 6px;color:var(--mute)">当前空仓等待便宜货，吃年化 ${(dualParams.cashRate*100).toFixed(1)}% 利息</div>
+        <div style="font-size:12.5px">池内最低分位参考：${best ? esc(best.name) + `（${best.v.toFixed(1)}%）` : '—'}</div></div>`;
+    }
+    const gap = s.curPct5 != null ? (dualParams.sellPct - s.curPct5) : null;
+    const stTxt = s.curPct5 != null && s.curPct5 >= dualParams.sellPct ? '<span class="pill p-hot">已达卖线</span>' : `<span class="pill p-mid">距卖线还差 ${gap != null ? gap.toFixed(1) : '—'}</span>`;
+    return `<div class="slotcard"><div class="row" style="gap:4px"><b>槽位 ${i+1} · ${esc(s.name)}</b><small class="mute">${s.etfCode}</small></div>
+      <div class="row" style="margin-top:8px"><span style="font-size:22px;font-weight:800" class="${s.retPct>=0?'up':'dn'}">${fmtSignedPct(s.retPct)}</span>${stTxt}</div>
+      ${pctTrackHTML(s.curPct5, dualParams.buyPct, dualParams.sellPct)}
+      <div style="font-size:12px;color:var(--mute);line-height:1.7">当前5年分位 <b>${s.curPct5 != null ? s.curPct5.toFixed(1) : '—'}%</b><br>买入日 ${esc(s.buyDate)} · 已持 ${s.holdDays} 个交易日</div></div>`;
+  }).join('');
+  $('dualSlots').innerHTML = cards;
+}
+
+function renderPoolSignals(){
+  let rows = [];
+  POOL_ITEMS.forEach(it => {
+    const closes = POOL_HIST[it.id] || [];
+    const lastIdx = closes.length - 1;
+    const cur = closes[lastIdx];
+    const p5 = getPoolPct5(it.id)[lastIdx];
+    const sub5 = closes.slice(Math.max(0, lastIdx - 1249)).slice().sort((a, b) => a - b);
+    const q20 = quantSorted(sub5, 0.20), q15 = quantSorted(sub5, 0.15), q50 = quantSorted(sub5, 0.50);
+    const s10 = getPoolItemSeries(it.id).map(r => r[1]);
+    const p10 = pctOfValue(s10, cur);
+    const asset = ASSETS.find(a => a.id === it.aid);
+    const etfNow = asset ? asset.etfPrice : null;
+    const conv = tp => etfNow && cur ? '¥' + fmt(etfNow * tp / cur, 3) : '—';
+    let label, tone;
+    if(p5 != null && p5 < dualParams.buyPct){ label = '低于买线·可买'; tone = 'good'; }
+    else if(p5 != null && p5 >= dualParams.sellPct){ label = '高于卖线·不买'; tone = 'hot'; }
+    else if(p5 != null && p5 < dualParams.buyPct + 10){ label = '接近买线'; tone = 'blue'; }
+    else { label = '两线之间观望'; tone = 'mid'; }
+    rows.push({it, cur, p5, p10, label, tone, etfNow, q20c: conv(q20), q15c: conv(q15), q50c: conv(q50)});
+  });
+  rows.sort((a, b) => (a.p5 == null ? 999 : a.p5) - (b.p5 == null ? 999 : b.p5));
+  const filtered = rows.filter(r => {
+    if(poolFilter === 'buy') return r.p5 != null && r.p5 < dualParams.buyPct;
+    if(poolFilter === 'all') return true;
+    return r.it.group === poolFilter;
+  });
+  let h = `<tr><th>指数 / 对应ETF</th><th>5年价格分位</th><th>近10年分位</th><th>20%参考买价</th><th>15%深度买价</th><th>50%卖出参考价</th><th>状态</th><th>操作</th></tr>`;
+  h += filtered.map(r => `<tr>
+    <td><b>${esc(r.it.name)}</b> <span class="mute" style="font-size:11.5px">${r.it.etfCode}</span><br><small>${esc(r.it.group)}</small></td>
+    <td style="min-width:125px"><b>${r.p5 != null ? r.p5.toFixed(1) + '%' : '—'}</b>${pctTrackHTML(r.p5, dualParams.buyPct, dualParams.sellPct)}</td>
+    <td>${r.p10 != null ? r.p10.toFixed(0) + '%' : '—'}</td>
+    <td>${r.q20c}<br><small>现价 ${fmt(r.etfNow,3)}</small></td>
+    <td>${r.q15c}</td><td>${r.q50c}</td>
+    <td><span class="pill p-${r.tone}">${r.label}</span></td>
+    <td><button type="button" class="tbtn" data-pview="${esc(r.it.aid)}">10年图</button> <button type="button" class="tbtn" data-pcalc="${esc(r.it.aid)}">测算</button></td>
+  </tr>`).join('');
+  $('poolSignalTbl').innerHTML = h || '<tr><td colspan="8">当前筛选条件下没有资产。</td></tr>';
+}
+
+function renderPoolPrice(){
+  $('poolAssetChips').innerHTML = POOL_ITEMS.map(it =>
+    `<button type="button" class="chip${it.id===poolPriceSel?' on':''}" data-ppid="${esc(it.id)}">${esc(it.name)}</button>`).join('');
+  document.querySelectorAll('#poolRangeChips .chip').forEach(b => b.classList.toggle('on', String(b.dataset.pr) === String(poolRangeMode)));
+  const item = POOL_ITEMS.find(x => x.id === poolPriceSel) || POOL_ITEMS[0];
+  const full10 = getPoolItemSeries(item.id);
+  const sub = poolRangeMode === '10y' ? full10 : full10.slice(-poolRangeMode);
+  if(!sub.length){ $('poolPriceChart').innerHTML = '<small>暂无该指数价格序列</small>'; return; }
+  const vals = sub.map(r => r[1]);
+  const first = vals[0], last = vals[vals.length - 1];
+  const yrs = Math.max(0.02, (Date.parse(sub[sub.length-1][0]) - Date.parse(sub[0][0])) / 864e5 / 365.25);
+  const ann = (Math.pow(last / first, 1 / yrs) - 1) * 100;
+  const hi = Math.max(...vals), lo = Math.min(...vals);
+  const svals = vals.slice().sort((a, b) => a - b);
+  const q25 = quantSorted(svals, 0.25), q50 = quantSorted(svals, 0.50), q75 = quantSorted(svals, 0.75);
+  const pctInRange = pctOfValue(vals, last);
+  const dec = last < 100 ? 2 : 0;
+  const rangeLb = poolRangeMode === '10y' ? '近10年' : (poolRangeMode === 250 ? '近1年' : (poolRangeMode === 750 ? '近3年' : '近5年'));
+  $('poolPriceStats').innerHTML = `
+    <div><span>最新点位（${sub[sub.length-1][0]}）</span><b>${fmt(last, 2)}</b></div>
+    <div><span>${rangeLb}区间涨跌</span><b class="${last>=first?'up':'dn'}">${fmtSignedPct((last/first-1)*100, 1)}</b></div>
+    <div><span>区间年化（复利）</span><b class="${ann>=0?'up':'dn'}">${fmtSignedPct(ann, 1)}</b></div>
+    <div><span>区间最高 / 最低</span><b>${fmt(hi, dec)} / ${fmt(lo, dec)}</b></div>
+    <div><span>现价处该区间分位</span><b>${pctInRange != null ? pctInRange + '%' : '—'}</b></div>
+    <div><span>区间最大回撤</span><b class="dn">${mddOfVals(vals).toFixed(1)}%</b></div>`;
+  const maFull = ma250Arr(full10), off = full10.length - sub.length;
+  const lines = poolRangeMode === '10y' || poolRangeMode === 1250 ? [{color: '#2456d6', values: sub.map((_, i) => maFull[off + i] ?? null)}] : [];
+  const refs = [
+    {v: q25, color: '#1a8754', tag: `25%分位 ${fmt(q25, 0)}`, includeMinMax: false},
+    {v: q50, color: '#8a93a3', tag: `中位 ${fmt(q50, 0)}`, includeMinMax: false},
+    {v: q75, color: '#c0392b', tag: `75%分位 ${fmt(q75, 0)}`, includeMinMax: false},
+  ];
+  drawChart($('poolPriceChart'), {data: sub, refs, lines, fmtY: v => fmt(v, dec), height: 275});
+}
+
+function scheduleDualRecompute(){
+  clearTimeout(dualTimer);
+  dualTimer = setTimeout(() => renderDual(), 16);
+}
+
+function initDual(){
+  if(!$('dBuy')) return;
+  $('dBuy').addEventListener('input', () => {
+    dualParams.buyPct = +$('dBuy').value;
+    if(dualParams.sellPct < dualParams.buyPct + 10){ dualParams.sellPct = Math.min(65, dualParams.buyPct + 10); }
+    saveDualParams(); syncDualControls(); scheduleDualRecompute();
+  });
+  $('dSell').addEventListener('input', () => {
+    dualParams.sellPct = +$('dSell').value;
+    if(dualParams.buyPct > dualParams.sellPct - 10){ dualParams.buyPct = Math.max(10, dualParams.sellPct - 10); }
+    saveDualParams(); syncDualControls(); scheduleDualRecompute();
+  });
+  $('dBase').addEventListener('input', () => {
+    dualParams.baseWeight = +$('dBase').value / 100;
+    saveDualParams(); syncDualControls(); scheduleDualRecompute();
+  });
+  $('dCash').addEventListener('change', () => {
+    const v = Math.max(0, Math.min(6, +$('dCash').value || 0));
+    dualParams.cashRate = v / 100; saveDualParams(); renderDual();
+  });
+  document.querySelectorAll('#dHealthChips .chip').forEach(b => b.onclick = () => {
+    dualParams.maxHealth = +b.dataset.h; saveDualParams(); renderDual();
+  });
+  document.querySelectorAll('#dualPresets .chip').forEach(b => b.onclick = () => {
+    const map = {
+      rec: {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 0.5},
+      pure: {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 0},
+      strict: {buyPct: 15, sellPct: 50, maxHealth: 2, baseWeight: 0.5},
+      hlv: {buyPct: 20, sellPct: 50, maxHealth: 2, baseWeight: 1},
+    };
+    Object.assign(dualParams, map[b.dataset.preset]); saveDualParams(); renderDual();
+  });
+  $('dualResetBtn').onclick = () => { dualParams = Object.assign({}, DUAL_DEFAULT); saveDualParams(); renderDual(); };
+  document.querySelectorAll('#dualRangeChips .chip').forEach(b => b.onclick = () => { dualRangeYears = +b.dataset.y; renderDual(); });
+  document.querySelectorAll('#poolFilterChips .chip').forEach(b => b.onclick = () => {
+    poolFilter = b.dataset.pf;
+    document.querySelectorAll('#poolFilterChips .chip').forEach(x => x.classList.toggle('on', x === b));
+    renderPoolSignals();
+  });
+  $('poolSignalTbl').addEventListener('click', e => {
+    const bv = e.target.closest('[data-pview]'), bc = e.target.closest('[data-pcalc]');
+    if(bv) openAssetModal(bv.dataset.pview, '10y');
+    else if(bc) openAssetModal(bc.dataset.pcalc);
+  });
+  $('poolAssetChips').addEventListener('click', e => {
+    const b = e.target.closest('[data-ppid]');
+    if(b){ poolPriceSel = b.dataset.ppid; renderPoolPrice(); }
+  });
+  document.querySelectorAll('#poolRangeChips .chip').forEach(b => b.onclick = () => { poolRangeMode = b.dataset.pr === '10y' ? '10y' : +b.dataset.pr; renderPoolPrice(); });
+  $('copyPlanBtn').onclick = async () => {
+    const fs = lastDualStudy ? lastDualStudy.rotFull : null;
+    if(!fs) return;
+    const lines = [`底仓+轮动模拟调仓计划（截至 ${POOL_DATES[POOL_DATES.length - 1]} 收盘，非投资建议）`,
+      `参数：${dualParams.buyPct}%买 / ${dualParams.sellPct}%卖 / 医药消费链最多${dualParams.maxHealth >= 4 ? '不限' : dualParams.maxHealth + '槽'} / 底仓${Math.round(dualParams.baseWeight*100)}%`];
+    if(fs.nextPlan.length) fs.nextPlan.forEach(x => lines.push(`${x.type === 'buy' ? '买入' : '卖出'}：${x.name}（${x.etfCode}），依据 ${x.reason}`));
+    else lines.push('下一交易日无需调仓，继续持有当前槽位。');
+    fs.snap.forEach((s, i) => lines.push(s.cash ? `槽位${i+1}：现金` : `槽位${i+1}：${s.name}（浮盈 ${fmtSignedPct(s.retPct, 1)}，5年分位 ${s.curPct5 != null ? s.curPct5.toFixed(1) : '—'}%）`));
+    let ok = false;
+    try { await navigator.clipboard.writeText(lines.join('\n')); ok = true; } catch(e){
+      const ta = document.createElement('textarea'); ta.value = lines.join('\n'); document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch(_){} document.body.removeChild(ta);
+    }
+    $('copyPlanBtn').textContent = ok ? '已复制计划 ✓' : '复制失败，请手动选中';
+    setTimeout(() => { $('copyPlanBtn').textContent = '复制调仓计划'; }, 2000);
+  };
+  renderDual();
+}
+
+initDual();
+renderOverview();
+renderCheap();
+renderRotation();
+initTools();
+switchView(location.hash.slice(1) || 'overview', false);
+})();
+</script>
+</body>
+</html>
